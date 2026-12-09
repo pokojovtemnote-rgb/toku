@@ -10,6 +10,7 @@ import {
   Settings,
   Trash2,
 } from "lucide-react";
+import { useConfirm } from "@/components/ConfirmProvider";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { spring } from "@/lib/motion";
@@ -74,6 +75,7 @@ function NavItem({
 
 export function Sidebar() {
   const t = useT();
+  const confirm = useConfirm();
   const [query, setQuery] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameTitle, setRenameTitle] = useState("");
@@ -100,6 +102,20 @@ export function Sidebar() {
     const title = renameTitle.trim();
     if (title) void renameChat(id, title);
     setRenaming(null);
+  };
+
+  const removeChat = async (id: string) => {
+    const chat = chats.find((item) => item.id === id);
+    const confirmed = await confirm({
+      title: chat
+        ? t("shell.deleteChatName", { title: chat.title })
+        : t("shell.deleteChat"),
+      description: t("common.cannotUndo"),
+      confirmLabel: t("common.delete"),
+      destructive: true,
+    });
+    if (!confirmed) return;
+    await deleteChat(id);
   };
 
   return (
@@ -238,7 +254,7 @@ export function Sidebar() {
                   )}
                   <button
                     type="button"
-                    onClick={() => deleteChat(chat.id)}
+                    onClick={() => void removeChat(chat.id)}
                     aria-label={t("shell.deleteChatName", { title: chat.title })}
                     title={t("shell.deleteChat")}
                     className="mr-1 grid h-5 w-5 shrink-0 place-items-center rounded text-ink-3 opacity-0 transition-opacity hover:bg-surface-3 hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"

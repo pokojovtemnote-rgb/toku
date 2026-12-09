@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { open } from "@tauri-apps/plugin-dialog";
-import { ArrowRight, Check, FolderOpen, Loader2 } from "lucide-react";
+import { ArrowRight, AlertTriangle, Check, FolderOpen, Loader2 } from "lucide-react";
 import { CompanionSlot } from "@/components/CompanionSlot";
 import { ipc, isTauri, toAppError } from "@/ipc/client";
 import type {
@@ -12,11 +12,36 @@ import type {
 import { cn } from "@/lib/cn";
 import { spring } from "@/lib/motion";
 import { useT } from "@/i18n";
+import type { ModelsKey } from "@/i18n/models";
 import type { OnboardingKey } from "@/i18n/onboarding";
 import { useUi } from "@/store/ui";
 import { formatBytes, quantGroups } from "@/app/models/format";
+import { isLowQuantModel } from "@/app/models/HfDetail";
 import { ModelBrandIcon } from "@/app/models/ModelBrandIcon";
 import { TokuIntro } from "./TokuIntro";
+
+const RECOMMENDED_TEXT: Record<string, { name: ModelsKey; reason: ModelsKey }> = {
+  "qwen/qwen3-8b-gguf": {
+    name: "models.recommended.qwen3_8b.name",
+    reason: "models.recommended.qwen3_8b.reason",
+  },
+  "qwen/qwen3-4b-gguf": {
+    name: "models.recommended.qwen3.name",
+    reason: "models.recommended.qwen3.reason",
+  },
+  "unsloth/qwen3-vl-4b-instruct-gguf": {
+    name: "models.recommended.qwen3vl.name",
+    reason: "models.recommended.qwen3vl.reason",
+  },
+  "qwen/qwen2.5-coder-7b-instruct-gguf": {
+    name: "models.recommended.qwen25Coder.name",
+    reason: "models.recommended.qwen25Coder.reason",
+  },
+  "unsloth/qwen3-30b-a3b-gguf": {
+    name: "models.recommended.qwen3_30b.name",
+    reason: "models.recommended.qwen3_30b.reason",
+  },
+};
 
 const STATUS_LABEL: Record<RecommendedModel["status"], OnboardingKey> = {
   fits_vram: "onboarding.status.fitsVram",
@@ -179,7 +204,9 @@ export function Onboarding() {
     if (modelDownload) return;
     setError(null);
     setDownloadError((current) => (current?.repo === item.repo ? null : current));
-    const installed = models.find((model) => model.sourceRepo === item.repo);
+    const installed = models.find(
+      (model) => model.sourceRepo === item.repo && !isLowQuantModel(model),
+    );
     if (installed) {
       setSelectedModel(installed.id);
       return;
@@ -429,7 +456,17 @@ export function Onboarding() {
 
                 <div className="mt-4 grid grid-cols-2 gap-1.5">
                   {recommended.slice(0, 2).map((item) => {
-                    const installed = models.find((model) => model.sourceRepo === item.repo);
+                    const installed = models.find(
+                      (model) =>
+                        model.sourceRepo === item.repo && !isLowQuantModel(model),
+                    );
+                    const lowInstalled = models.find(
+                      (model) =>
+                        model.sourceRepo === item.repo && isLowQuantModel(model),
+                    );
+                    const text = RECOMMENDED_TEXT[item.repo.toLowerCase()];
+                    const label = text ? t(text.name) : item.name;
+                    const reason = text ? t(text.reason) : item.reason;
                     const progress = modelDownload?.repo === item.repo ? modelDownload : null;
                     const downloading =
                       !installed &&
@@ -453,8 +490,23 @@ export function Onboarding() {
                       >
                         <div className="flex min-w-0 items-center gap-2">
                           <ModelBrandIcon name={item.repo} size={18} />
-                          <span className="truncate text-[11.5px] text-ink">{item.name}</span>
+                          <span className="truncate text-[11.5px] text-ink">{label}</span>
+                          {lowInstalled ? (
+                            <span
+                              title={t("models.lowQuant")}
+                              aria-label={t("models.lowQuant")}
+                              className="ml-auto inline-grid h-4 w-4 shrink-0 place-items-center rounded border border-[#F59E0B]/40 bg-[#F59E0B]/10 text-[#F59E0B]"
+                            >
+                              <AlertTriangle size={9} strokeWidth={2.2} />
+                            </span>
+                          ) : null}
                         </div>
+                        <p
+                          className="mt-0.5 line-clamp-2 text-[10px] leading-[1.3] text-ink-3"
+                          title={reason}
+                        >
+                          {reason}
+                        </p>
                         <div className="mt-1 flex min-w-0 items-center gap-1.5">
                           {tag ? (
                             <span className="shrink-0 rounded bg-surface-3 px-1 py-px font-mono text-[9.5px] text-ink-2">

@@ -2,6 +2,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use futures_util::future::join_all;
 use reqwest::{header, Client, Response, StatusCode, Url};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
@@ -123,28 +124,63 @@ pub struct RecommendedModel {
     pub status: FitStatus,
 }
 
-const RECOMMENDED_REPOS: [(&str, &str, &str); 4] = [
-    (
-        "Qwen/Qwen3-4B-GGUF",
-        "Qwen3 4B",
-        "Компактная Dense-модель для быстрых ответов.",
-    ),
-    (
-        "unsloth/gemma-3-4b-it-GGUF",
-        "Gemma 3 4B IT",
-        "Компактная модель Google для диалога и работы с текстом.",
-    ),
-    (
-        "bartowski/DeepSeek-Coder-V2-Lite-Instruct-GGUF",
-        "DeepSeek Coder V2 Lite Instruct",
-        "Генерация, разбор и исправление кода.",
-    ),
-    (
-        "unsloth/Qwen3-VL-4B-Instruct-GGUF",
-        "Qwen3-VL 4B",
-        "Работа с изображениями через отдельный проектор.",
-    ),
+/// A curated, known-good GGUF repository for local inference. The reasons are
+/// deliberately language-neutral fallbacks: the UI localizes each repo by id,
+/// while the backend keeps working for clients that do not have a dictionary.
+struct RecommendedEntry {
+    repo: &'static str,
+    name: &'static str,
+    reason: &'static str,
+    /// Minimum total RAM for offering the repo. Everything else is safe on a
+    /// 16 GiB machine; the heavy MoE is only offered with real headroom.
+    min_ram_gib: u64,
+}
+
+/// Primary -> compact -> vision -> code -> heavy. Every repo was verified to
+/// publish a complete Q4_K_M (or better) GGUF on Hugging Face; the assessment
+/// below still re-checks the live file list before offering a download.
+static RECOMMENDED_REPOS: [RecommendedEntry; 5] = [
+    RecommendedEntry {
+        repo: "Qwen/Qwen3-8B-GGUF",
+        name: "Qwen3 8B",
+        reason: "Q4_K_M · ~5 GB · primary for 8 GB VRAM",
+        min_ram_gib: 0,
+    },
+    RecommendedEntry {
+        repo: "Qwen/Qwen3-4B-GGUF",
+        name: "Qwen3 4B",
+        reason: "Q4_K_M · ~2.5 GB · compact and fast",
+        min_ram_gib: 0,
+    },
+    RecommendedEntry {
+        repo: "unsloth/Qwen3-VL-4B-Instruct-GGUF",
+        name: "Qwen3-VL 4B",
+        reason: "Q4_K_M · ~2.5 GB · vision via mmproj",
+        min_ram_gib: 0,
+    },
+    RecommendedEntry {
+        repo: "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF",
+        name: "Qwen2.5-Coder 7B",
+        reason: "Q4_K_M · ~4.7 GB · code generation",
+        min_ram_gib: 0,
+    },
+    RecommendedEntry {
+        repo: "unsloth/Qwen3-30B-A3B-GGUF",
+        name: "Qwen3 30B-A3B",
+        reason: "Q4_K_M · ~18.6 GB · MoE for 24 GB RAM+",
+        min_ram_gib: 24,
+    },
 ];
+
+/// Curated entries that fit the machine's RAM. The heavy MoE stays hidden on
+/// 16 GiB systems even though it could technically be memory-mapped.
+fn catalog_for(hardware: &HardwareReport) -> Vec<&'static RecommendedEntry> {
+    let gib = crate::tuner::memory::GIB;
+    RECOMMENDED_REPOS
+        .iter()
+        .filter(|entry| hardware.ram_total_bytes >= entry.min_ram_gib.saturating_mul(gib))
+        .collect()
+}
 
 #[derive(Deserialize)]
 struct Repo {
@@ -451,6 +487,34 @@ fn quant_quality(label: &str) -> u8 {
     }
 }
 
+/// True for quantizations that are known to degrade noticeably: IQ1/IQ2,
+/// plain Q2 and the whole Q3 family (including IQ3). Q4 and above are fine.
+/// Accepts a bare quant label, a filename or a full model path.
+pub(crate) fn is_low_quant(value: &str) -> bool {
+    value
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .map(str::to_ascii_uppercase)
+        .any(|token| {
+            token == "Q2"
+                || token == "Q3"
+                || token.starts_with("IQ1")
+                || token.starts_with("IQ2")
+                || token.starts_with("IQ3")
+        })
+}
+
+/// A recommendation is only usable when the picked quant is Q4_K_M or better.
+/// This is the final guard that keeps IQ1/IQ2/Q2/Q3 (and weaker Q4 variants)
+/// out of the curated catalog even if a repository changes its file list.
+fn recommendation_is_usable(assessment: &RepoAssessment) -> bool {
+    assessment
+        .quants
+        .iter()
+        .find(|quant| quant.recommended)
+        .is_some_and(|quant| !is_low_quant(&quant.label) && quant_quality(&quant.label) >= 46)
+}
+
 pub(crate) fn assess_repo(
     repo: &str,
     tags: &[String],
@@ -718,25 +782,31 @@ impl HfClient {
         hardware: &HardwareReport,
         settings: &Settings,
     ) -> AppResult<Vec<RecommendedModel>> {
-        let [first, second, third, fourth] =
-            RECOMMENDED_REPOS.map(|(repo, name, reason)| async move {
-                let assessment = self.assess(repo, hardware, settings).await?;
-                let quant = assessment
-                    .quants
-                    .into_iter()
-                    .find(|quant| quant.recommended);
-                Ok::<_, AppError>(RecommendedModel {
-                    repo: assessment.repo,
-                    name: name.into(),
-                    reason: reason.into(),
-                    quant_id: assessment.recommended_quant_id,
-                    mmproj_id: assessment.recommended_mmproj_id,
-                    size_bytes: quant.as_ref().map_or(0, |quant| quant.size_bytes),
-                    status: quant.map_or(FitStatus::TooLarge, |quant| quant.status),
-                })
+        let entries = catalog_for(hardware);
+        let assessed = join_all(entries.into_iter().map(|entry| async move {
+            self.assess(entry.repo, hardware, settings)
+                .await
+                .map(|assessment| (entry, assessment))
+        }))
+        .await;
+        let mut models = Vec::with_capacity(assessed.len());
+        for result in assessed {
+            let (entry, assessment) = result?;
+            if !recommendation_is_usable(&assessment) {
+                continue;
+            }
+            let quant = assessment.quants.iter().find(|quant| quant.recommended);
+            models.push(RecommendedModel {
+                repo: assessment.repo,
+                name: entry.name.into(),
+                reason: entry.reason.into(),
+                quant_id: assessment.recommended_quant_id,
+                mmproj_id: assessment.recommended_mmproj_id,
+                size_bytes: quant.map_or(0, |quant| quant.size_bytes),
+                status: quant.map_or(FitStatus::TooLarge, |quant| quant.status),
             });
-        let (first, second, third, fourth) = tokio::try_join!(first, second, third, fourth)?;
-        Ok(vec![first, second, third, fourth])
+        }
+        Ok(models)
     }
 
     async fn repo(&self, repo: &str) -> AppResult<Repo> {
@@ -1085,14 +1155,136 @@ mod tests {
     }
 
     #[test]
-    fn recommended_repos_span_at_least_three_owners() {
-        let owners = RECOMMENDED_REPOS
+    fn catalog_contains_the_five_curated_repos_and_not_gemma() {
+        let repos = RECOMMENDED_REPOS
             .iter()
-            .map(|(repo, _, _)| repo.split_once('/').unwrap().0.to_ascii_lowercase())
-            .collect::<std::collections::BTreeSet<_>>();
+            .map(|entry| entry.repo)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            repos,
+            vec![
+                "Qwen/Qwen3-8B-GGUF",
+                "Qwen/Qwen3-4B-GGUF",
+                "unsloth/Qwen3-VL-4B-Instruct-GGUF",
+                "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF",
+                "unsloth/Qwen3-30B-A3B-GGUF",
+            ]
+        );
+        assert!(
+            !repos
+                .iter()
+                .any(|repo| repo.to_ascii_lowercase().contains("gemma")),
+            "Gemma must stay out of the curated catalog"
+        );
+    }
 
-        assert_eq!(RECOMMENDED_REPOS.len(), 4);
-        assert!(owners.len() >= 3, "found only {owners:?}");
+    #[test]
+    fn heavy_moe_is_only_offered_on_24_gib_or_more() {
+        let heavy = "unsloth/Qwen3-30B-A3B-GGUF";
+        let offered = |ram: u64| {
+            catalog_for(&test_hardware(8, ram, false))
+                .iter()
+                .any(|entry| entry.repo == heavy)
+        };
+        assert!(!offered(16));
+        assert!(!offered(23));
+        assert!(offered(24));
+        assert!(offered(32));
+    }
+
+    #[test]
+    fn catalog_order_is_primary_compact_vision_code_heavy() {
+        let repos = RECOMMENDED_REPOS
+            .iter()
+            .map(|entry| entry.repo)
+            .collect::<Vec<_>>();
+        assert_eq!(repos[0], "Qwen/Qwen3-8B-GGUF");
+        assert_eq!(repos[1], "Qwen/Qwen3-4B-GGUF");
+        assert_eq!(repos[2], "unsloth/Qwen3-VL-4B-Instruct-GGUF");
+        assert_eq!(repos[3], "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF");
+        assert_eq!(repos[4], "unsloth/Qwen3-30B-A3B-GGUF");
+    }
+
+    #[test]
+    fn low_quant_detection_flags_iq1_iq2_q2_and_q3() {
+        for low in [
+            "Qwen3-8B-IQ1_S.gguf",
+            "Qwen3-8B-UD-IQ2_XXS.gguf",
+            "Qwen3-4B-Q2_K.gguf",
+            "Qwen3-4B-Q3_K_M.gguf",
+            "Qwen3-4B-IQ3_XS.gguf",
+            "IQ2_XS",
+        ] {
+            assert!(is_low_quant(low), "{low} must be low");
+        }
+        for ok in [
+            "Qwen3-8B-Q4_K_M.gguf",
+            "Qwen3-8B-UD-Q4_K_XL.gguf",
+            "Qwen3-4B-Q4_K_S.gguf",
+            "Qwen3-4B-IQ4_XS.gguf",
+            "Qwen3-4B-Q5_K_M.gguf",
+            "Qwen3-4B-Q8_0.gguf",
+            "Qwen3-4B-BF16.gguf",
+            "Qwen/Qwen3-4B-GGUF",
+            "Qwen2.5-Coder-7B-Instruct",
+        ] {
+            assert!(!is_low_quant(ok), "{ok} must not be low");
+        }
+    }
+
+    #[test]
+    fn recommendations_skip_repos_without_a_q4_k_m_or_better_pick() {
+        let degraded = files_from_raw(
+            r#"[
+                {"rfilename":"tiny-IQ2_XS.gguf","size":1500000000},
+                {"rfilename":"tiny-Q3_K_M.gguf","size":2000000000}
+            ]"#,
+        );
+        let report = assess_repo(
+            "acme/tiny",
+            &[],
+            &degraded,
+            &test_hardware(8, 32, false),
+            &Settings::default(),
+            None,
+        );
+        assert!(!recommendation_is_usable(&report));
+
+        let q4 = files_from_raw(
+            r#"[
+                {"rfilename":"tiny-Q3_K_M.gguf","size":2000000000},
+                {"rfilename":"tiny-Q4_K_M.gguf","size":2800000000}
+            ]"#,
+        );
+        let report = assess_repo(
+            "acme/tiny",
+            &[],
+            &q4,
+            &test_hardware(8, 32, false),
+            &Settings::default(),
+            None,
+        );
+        assert_eq!(report.recommended_quant_id.as_deref(), Some("tiny-Q4_K_M"));
+        assert!(recommendation_is_usable(&report));
+
+        let q4_s = files_from_raw(
+            r#"[
+                {"rfilename":"tiny-Q4_K_S.gguf","size":2600000000}
+            ]"#,
+        );
+        let report = assess_repo(
+            "acme/tiny",
+            &[],
+            &q4_s,
+            &test_hardware(8, 32, false),
+            &Settings::default(),
+            None,
+        );
+        assert_eq!(report.recommended_quant_id.as_deref(), Some("tiny-Q4_K_S"));
+        assert!(
+            !recommendation_is_usable(&report),
+            "Q4_K_S is below the Q4_K_M+ catalog floor"
+        );
     }
 
     fn files_from_raw(raw: &str) -> Vec<ModelFile> {

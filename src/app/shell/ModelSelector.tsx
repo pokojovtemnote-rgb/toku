@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { open } from "@tauri-apps/plugin-dialog";
-import { ChevronDown, Eye, Search } from "lucide-react";
+import { AlertTriangle, ChevronDown, Eye, Search } from "lucide-react";
 import { displayName, formatBytes } from "@/app/models/format";
+import { isLowQuantModel } from "@/app/models/HfDetail";
 import { ModelBrandIcon } from "@/app/models/ModelBrandIcon";
 import { presetById } from "@/app/providers/presets";
 import type { ProviderProfile } from "@/ipc/contracts";
@@ -312,8 +313,19 @@ export function ModelSelector() {
                     >
                       <ModelBrandIcon name={model.sourceRepo ?? model.name} size={16} />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[12px] text-ink">
-                          {displayName(model.name)}
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate text-[12px] text-ink">
+                            {displayName(model.name)}
+                          </span>
+                          {isLowQuantModel(model) ? (
+                            <span
+                              title={t("models.lowQuant")}
+                              aria-label={t("models.lowQuant")}
+                              className="inline-grid h-3.5 w-3.5 shrink-0 place-items-center rounded border border-[#F59E0B]/40 bg-[#F59E0B]/10 text-[#F59E0B]"
+                            >
+                              <AlertTriangle size={8} strokeWidth={2.2} />
+                            </span>
+                          ) : null}
                         </span>
                         <span className="block truncate font-mono text-[10px] text-ink-3">
                           {model.quantization ?? "GGUF"} · {formatBytes(model.sizeBytes)}

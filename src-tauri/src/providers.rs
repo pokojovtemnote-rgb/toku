@@ -45,43 +45,20 @@ impl ProviderPreset {
 }
 
 pub(crate) const PRESETS: &[ProviderPreset] = &[
-    ProviderPreset::new("openai", "OpenAI", "https://api.openai.com/v1"),
-    ProviderPreset::new("deepseek", "DeepSeek", "https://api.deepseek.com/v1"),
+    ProviderPreset::new("openrouter", "OpenRouter", "https://openrouter.ai/api/v1"),
     ProviderPreset::new(
         "gemini",
         "Google Gemini",
         "https://generativelanguage.googleapis.com/v1beta/openai",
     ),
-    ProviderPreset::new("openrouter", "OpenRouter", "https://openrouter.ai/api/v1"),
-    ProviderPreset::new(
-        "opencode-go",
-        "OpenCode Go",
-        "https://opencode.ai/zen/go/v1",
-    ),
     ProviderPreset::new("groq", "Groq", "https://api.groq.com/openai/v1"),
-    ProviderPreset::new("xai", "xAI", "https://api.x.ai/v1"),
-    ProviderPreset::new("mistral", "Mistral", "https://api.mistral.ai/v1"),
-    ProviderPreset::new(
-        "qwen",
-        "Qwen/DashScope",
-        "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-    ),
-    ProviderPreset::new("kimi", "Moonshot/Kimi", "https://api.moonshot.ai/v1"),
-    ProviderPreset::new("glm", "Zhipu/GLM", "https://api.z.ai/api/paas/v4"),
-    ProviderPreset::new("together", "Together", "https://api.together.xyz/v1"),
-    ProviderPreset::new(
-        "fireworks",
-        "Fireworks",
-        "https://api.fireworks.ai/inference/v1",
-    ),
-    ProviderPreset {
-        key_optional: true,
-        ..ProviderPreset::new("ollama", "Ollama", "http://127.0.0.1:11434/v1")
-    },
+    ProviderPreset::new("deepseek", "DeepSeek", "https://api.deepseek.com/v1"),
+    ProviderPreset::new("openai", "OpenAI", "https://api.openai.com/v1"),
     ProviderPreset {
         protocol: ProviderProtocol::Anthropic,
-        ..ProviderPreset::new("anthropic", "Anthropic", "https://api.anthropic.com/v1")
+        ..ProviderPreset::new("anthropic", "Anthropic", "https://api.anthropic.com")
     },
+    ProviderPreset::new("opencode-zen", "OpenCode Zen", "https://opencode.ai/zen/v1"),
     ProviderPreset {
         key_optional: true,
         ..ProviderPreset::new("custom", "Custom OpenAI-compatible", "")
@@ -185,6 +162,27 @@ pub(crate) fn preset(id: &str) -> AppResult<&'static ProviderPreset> {
         .ok_or_else(|| AppError::new("provider_invalid", "Unknown provider preset", false))
 }
 
+/// Read paths (chat startup) must keep working for profiles saved with a
+/// preset that has since been retired; only new saves and tests validate.
+pub(crate) fn key_optional(id: &str) -> bool {
+    preset(id).map(|preset| preset.key_optional).unwrap_or(true)
+}
+
+/// Anthropic expects requests under /v1/messages, while its documented base
+/// URL is the bare origin. Accept both forms without rewriting other URLs.
+pub(crate) fn api_base_url(base_url: &str, protocol: ProviderProtocol) -> String {
+    let base_url = base_url.trim_end_matches('/');
+    if protocol == ProviderProtocol::Anthropic {
+        let has_path = Url::parse(base_url)
+            .map(|url| !url.path().trim_matches('/').is_empty())
+            .unwrap_or(false);
+        if !has_path {
+            return format!("{base_url}/v1");
+        }
+    }
+    base_url.to_owned()
+}
+
 pub(crate) fn http_client() -> AppResult<Client> {
     Client::builder()
         .no_proxy()
@@ -282,7 +280,7 @@ pub(crate) async fn test(
     req: ProviderTestReq,
     key: Option<String>,
 ) -> AppResult<ProviderTestResult> {
-    let url = normalize_base_url(&req.base_url)?;
+    let url = api_base_url(&normalize_base_url(&req.base_url)?, req.protocol);
     let request = authenticated(
         http_client()?.get(format!("{url}/models")),
         &req.preset,
@@ -479,5 +477,62 @@ mod tests {
         );
         assert_eq!(error.code, "provider_auth");
         assert!(!error.message.contains("example-key"));
+    }
+
+    #[test]
+    fn catalog_contains_only_supported_presets_in_order() {
+        let ids: Vec<_> = PRESETS.iter().map(|preset| preset.id).collect();
+        assert_eq!(
+            ids,
+            [
+                "openrouter",
+                "gemini",
+                "groq",
+                "deepseek",
+                "openai",
+                "anthropic",
+                "opencode-zen",
+                "custom",
+            ]
+        );
+        assert!(matches!(
+            preset("anthropic").unwrap().protocol,
+            ProviderProtocol::Anthropic
+        ));
+        assert_eq!(
+            preset("anthropic").unwrap().base_url,
+            "https://api.anthropic.com"
+        );
+        assert_eq!(
+            preset("opencode-zen").unwrap().base_url,
+            "https://opencode.ai/zen/v1"
+        );
+        assert!(!preset("opencode-zen").unwrap().key_optional);
+        assert!(preset("opencode-go").is_err());
+        assert!(preset("ollama").is_err());
+    }
+
+    #[test]
+    fn retired_presets_load_on_read_paths_but_still_validate_for_writes() {
+        assert!(key_optional("opencode-go"));
+        assert!(key_optional("custom"));
+        assert!(!key_optional("openrouter"));
+        assert!(preset("opencode-go").is_err());
+    }
+
+    #[test]
+    fn anthropic_api_base_gets_version_segment_only_when_missing() {
+        assert_eq!(
+            api_base_url("https://api.anthropic.com", ProviderProtocol::Anthropic),
+            "https://api.anthropic.com/v1"
+        );
+        assert_eq!(
+            api_base_url("https://api.anthropic.com/v1/", ProviderProtocol::Anthropic),
+            "https://api.anthropic.com/v1"
+        );
+        assert_eq!(
+            api_base_url("https://api.openai.com/v1", ProviderProtocol::Openai),
+            "https://api.openai.com/v1"
+        );
     }
 }

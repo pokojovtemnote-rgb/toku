@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tiny_http::{Header, Request, Response, Server};
 
-use super::runtime::ThinkSplitter;
+use super::runtime::{has_output_loop, ThinkSplitter};
 use super::*;
 use crate::db::Db;
 use crate::providers::ProviderProtocol;
@@ -65,7 +65,7 @@ fn header<'a>(request: &'a Request, name: &'static str) -> Option<&'a str> {
         .map(|header| header.value.as_str())
 }
 
-fn respond(request: Request, body: &'static str) {
+fn respond(request: Request, body: impl Into<String>) {
     request
         .respond(
             Response::from_string(body)
@@ -515,4 +515,146 @@ async fn both_provider_loops_send_native_results_and_persist_final_answer() {
             "final"
         );
     }
+}
+
+#[test]
+fn output_loop_detector_requires_a_long_repeated_tail() {
+    assert!(!has_output_loop(&"a".repeat(119)));
+    assert!(has_output_loop(&"a".repeat(120)));
+    assert!(has_output_loop(&format!("prefix {}", "1-1-1-".repeat(20))));
+    assert!(has_output_loop(&"я".repeat(120)));
+    assert!(has_output_loop(&"0123456789abcdef".repeat(8)));
+    assert!(!has_output_loop(&"0123456789abcdefg".repeat(8)));
+    let prose: String = (0..240)
+        .map(|index| char::from(b'a' + (index % 26) as u8))
+        .collect();
+    assert!(!has_output_loop(&prose));
+}
+
+#[tokio::test]
+async fn abort_drops_a_slow_stream_and_frees_the_runtime() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    let writes = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&writes);
+    let (stop, stopped) = std::sync::mpsc::channel::<()>();
+    let (url, server) = serve(move |request| {
+        let mut socket = request.into_writer();
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+        )
+        .unwrap();
+        socket.flush().unwrap();
+        let mut index = 0;
+        loop {
+            if stopped.try_recv().is_ok() {
+                break;
+            }
+            let data =
+                format!("data: {{\"choices\":[{{\"delta\":{{\"content\":\"t{index} \"}}}}]}}\n\n");
+            let chunk = format!("{:x}\r\n{data}\r\n", data.len());
+            if socket
+                .write_all(chunk.as_bytes())
+                .and_then(|()| socket.flush())
+                .is_err()
+            {
+                break;
+            }
+            counted.fetch_add(1, Ordering::SeqCst);
+            index += 1;
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
+    let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+    let runtime = ChatRuntime::default();
+    let events = Mutex::new(Vec::new());
+    let abort_at = Mutex::new(None::<Instant>);
+    let deltas = AtomicUsize::new(0);
+    let result = run_stream(
+        &db,
+        request(),
+        endpoint(url, ProviderProtocol::Openai),
+        runtime.start("test-stream", "main").unwrap(),
+        |event| {
+            let delta = matches!(event, ChatEvent::Delta { .. });
+            events
+                .lock()
+                .unwrap()
+                .push(serde_json::to_value(event).unwrap());
+            if delta && deltas.fetch_add(1, Ordering::SeqCst) == 2 {
+                runtime.abort("test-stream", "main");
+                *abort_at.lock().unwrap() = Some(Instant::now());
+            }
+            true
+        },
+    )
+    .await
+    .unwrap();
+    let elapsed = abort_at.lock().unwrap().unwrap().elapsed();
+    assert!(
+        elapsed < Duration::from_millis(500),
+        "abort took {elapsed:?}"
+    );
+    assert!(runtime.start("next-stream", "main").is_ok());
+    let events = events.into_inner().unwrap();
+    assert_eq!(events.last().unwrap()["type"], "aborted");
+    assert!(events.iter().any(|event| event["type"] == "delta"));
+    let detail = db.chat(&result.conversation_id).unwrap();
+    assert!(detail.messages[1].content.starts_with("t0 "));
+    assert!(detail.messages[1].content.contains("t2 "));
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let before = writes.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let after = writes.load(Ordering::SeqCst);
+    assert_eq!(before, after, "the client kept reading after abort");
+    let _ = stop.send(());
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn repetition_loop_stops_the_stream_and_keeps_the_prefix() {
+    let (url, server) = serve(|request| {
+        let body = format!(
+            "data: {}\n\ndata: {}\n\n",
+            json!({"choices":[{"delta":{"content":"prefix "}}]}),
+            json!({"choices":[{"delta":{"content":"1-1-1-".repeat(30)}}]}),
+        );
+        respond(request, body);
+    });
+    let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+    let runtime = ChatRuntime::default();
+    let events = Mutex::new(Vec::new());
+    let error = run_stream(
+        &db,
+        request(),
+        endpoint(url, ProviderProtocol::Openai),
+        runtime.start("test-stream", "main").unwrap(),
+        |event| {
+            events
+                .lock()
+                .unwrap()
+                .push(serde_json::to_value(event).unwrap());
+            true
+        },
+    )
+    .await
+    .err()
+    .unwrap();
+    server.join().unwrap();
+    assert_eq!(error.code, "output_loop");
+    let events = events.into_inner().unwrap();
+    assert_eq!(events[1]["type"], "delta");
+    assert_eq!(events[2]["type"], "delta");
+    assert!(events[2]["delta"].as_str().unwrap().starts_with("1-1-1-"));
+    assert_eq!(events[3]["type"], "error");
+    assert_eq!(events[3]["code"], "output_loop");
+    let conversation = events[0]["conversationId"].as_str().unwrap();
+    let content = &db.chat(conversation).unwrap().messages[1].content;
+    assert!(content.starts_with("prefix "));
+    assert!(content.contains(&"1-1-1-".repeat(20)));
+    assert!(runtime.start("next-stream", "main").is_ok());
 }

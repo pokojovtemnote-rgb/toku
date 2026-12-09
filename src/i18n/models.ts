@@ -30,6 +30,7 @@ export const enModels = {
   "models.noResults": "Nothing found.",
   "models.running": "running",
   "models.badgeVision": "vision",
+  "models.lowQuant": "Low quant · may misbehave",
   "models.sourceLocal": "local",
   "models.sourceDownloaded": "downloaded",
   "models.downloads": "{n} downloads",
@@ -107,7 +108,10 @@ export const enModels = {
   "models.compactM": "M",
   "models.recommended.qwen3.name": "Qwen3 4B",
   "models.recommended.qwen3.reason":
-    "Balanced 4B model that fits comfortably and answers quickly.",
+    "Compact and fast when memory is tight.",
+  "models.recommended.qwen3_8b.name": "Qwen3 8B",
+  "models.recommended.qwen3_8b.reason":
+    "Primary pick: fits 8 GB VRAM, strong general chat.",
   "models.recommended.gemma3.name": "Gemma 3 4B",
   "models.recommended.gemma3.reason":
     "Compact multimodal model with efficient memory use.",
@@ -117,6 +121,12 @@ export const enModels = {
   "models.recommended.qwen3vl.name": "Qwen3-VL 4B",
   "models.recommended.qwen3vl.reason":
     "Vision-language 4B model for image and text tasks.",
+  "models.recommended.qwen25Coder.name": "Qwen2.5-Coder 7B",
+  "models.recommended.qwen25Coder.reason":
+    "Code generation, review and fixes at about 4.7 GB.",
+  "models.recommended.qwen3_30b.name": "Qwen3 30B-A3B",
+  "models.recommended.qwen3_30b.reason":
+    "Heavy MoE for 24 GB+ RAM; experts offload to RAM.",
 } as const;
 
 export type ModelsKey = keyof typeof enModels;
@@ -153,6 +163,7 @@ export const ruModels: Record<ModelsKey, string> = {
   "models.noResults": "Ничего не найдено.",
   "models.running": "запущена",
   "models.badgeVision": "vision",
+  "models.lowQuant": "Низкий квант · может глючить",
   "models.sourceLocal": "локально",
   "models.sourceDownloaded": "скачана",
   "models.downloads": "{n} загрузок",
@@ -230,7 +241,10 @@ export const ruModels: Record<ModelsKey, string> = {
   "models.compactM": " млн",
   "models.recommended.qwen3.name": "Qwen3 4B",
   "models.recommended.qwen3.reason":
-    "Сбалансированная модель на 4B: комфортно помещается и быстро отвечает.",
+    "Компактная и быстрая, когда памяти в обрез.",
+  "models.recommended.qwen3_8b.name": "Qwen3 8B",
+  "models.recommended.qwen3_8b.reason":
+    "Основной выбор: влезает в 8 ГБ VRAM, уверенно держит общий диалог.",
   "models.recommended.gemma3.name": "Gemma 3 4B",
   "models.recommended.gemma3.reason":
     "Компактная мультимодальная модель с экономным расходом памяти.",
@@ -240,4 +254,10 @@ export const ruModels: Record<ModelsKey, string> = {
   "models.recommended.qwen3vl.name": "Qwen3-VL 4B",
   "models.recommended.qwen3vl.reason":
     "Мультимодальная модель на 4B для работы с изображениями и текстом.",
+  "models.recommended.qwen25Coder.name": "Qwen2.5-Coder 7B",
+  "models.recommended.qwen25Coder.reason":
+    "Генерация, разбор и исправление кода, около 4,7 ГБ.",
+  "models.recommended.qwen3_30b.name": "Qwen3 30B-A3B",
+  "models.recommended.qwen3_30b.reason":
+    "Тяжёлая MoE для 24 ГБ RAM и больше: эксперты уходят в RAM.",
 };

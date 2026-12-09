@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { open } from "@tauri-apps/plugin-dialog";
+import { tr } from "@/i18n";
 import { ipc, toAppError } from "@/ipc/client";
 import {
   DEFAULT_SETTINGS,
@@ -347,6 +348,9 @@ export const useUi = create<UiState>((set, get) => {
 
     const handle = (event: ChatEvent) => {
       const active = get().streaming;
+      // Delta and reasoning events carry no stream id, so this submit-scoped
+      // check is the single guard that drops events from an aborted or
+      // replaced stream.
       if (active?.streamId !== streamId) return;
       if (event.type === "toolCall" || event.type === "toolApprovalRequired" || event.type === "toolResult") {
         if (event.streamId === streamId) updateTool(event, active.assistantId);
@@ -512,7 +516,10 @@ export const useUi = create<UiState>((set, get) => {
             streaming: null,
             chatError: {
               code: event.code,
-              message: event.message,
+              message:
+                event.code === "output_loop"
+                  ? tr("errors.outputLoop")
+                  : event.message,
               retryable: event.retryable,
             },
             messages,
@@ -545,7 +552,13 @@ export const useUi = create<UiState>((set, get) => {
       if (active?.streamId !== streamId) return false;
       set((current) => ({
         streaming: null,
-        chatError: error,
+        chatError: {
+          ...error,
+          message:
+            error.code === "output_loop"
+              ? tr("errors.outputLoop")
+              : error.message,
+        },
         messages: current.messages.filter(
           (message) =>
             message.id !== active.assistantId ||
@@ -761,7 +774,16 @@ export const useUi = create<UiState>((set, get) => {
     abortChat: async () => {
       const active = get().streaming;
       if (!active) return;
-      await ipc.chatAbort(active.streamId);
+      // Return the composer to Send immediately. Late deltas are rejected by
+      // the stream guard above, and the partial answer stays visible.
+      set({ streaming: null });
+      settleTools(active.streamId);
+      try {
+        await ipc.chatAbort(active.streamId);
+      } catch {
+        // The stream is already detached locally; a failed IPC abort must not
+        // keep the UI in a generating state.
+      }
     },
 
     regenerate: async () => {

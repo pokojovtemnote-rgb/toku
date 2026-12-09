@@ -287,36 +287,66 @@ impl ThinkSplitter {
     }
 }
 
+const LOOP_PATTERN_MAX: usize = 16;
+const LOOP_REPEAT_CHARS: usize = 120;
+
+/// A model that gets stuck repeats a short cycle at the tail of its output.
+/// Require at least 120 repeated characters so ordinary prose is not cut off.
+pub(super) fn has_output_loop(text: &str) -> bool {
+    let mut tail: Vec<char> = text.chars().rev().take(LOOP_REPEAT_CHARS).collect();
+    if tail.len() < LOOP_REPEAT_CHARS {
+        return false;
+    }
+    tail.reverse();
+    (1..=LOOP_PATTERN_MAX)
+        .any(|period| (period..LOOP_REPEAT_CHARS).all(|index| tail[index] == tail[index - period]))
+}
+
+fn output_loop_error() -> AppError {
+    AppError::new(
+        "output_loop",
+        "Generation stopped: the model started repeating itself.",
+        false,
+    )
+}
+
 #[derive(Default)]
 pub(super) struct Generation {
     first_token: Option<Instant>,
     chunks: i64,
     prompt: Option<i64>,
     completion: Option<i64>,
+    loop_detected: bool,
 }
 
 impl Generation {
+    /// Returns true once a repetition loop has been detected.
     pub(super) fn append(
         &mut self,
         message: &mut ChatMessage,
         send: &impl Fn(ChatEvent),
         reasoning: bool,
         text: &str,
-    ) {
+    ) -> bool {
         if text.is_empty() {
-            return;
+            return self.loop_detected;
         }
         self.first_token.get_or_insert_with(Instant::now);
         if reasoning {
-            message
-                .reasoning
-                .get_or_insert_with(String::new)
-                .push_str(text);
+            let reasoning_text = message.reasoning.get_or_insert_with(String::new);
+            reasoning_text.push_str(text);
             send(ChatEvent::Reasoning { delta: text.into() });
+            if has_output_loop(reasoning_text) {
+                self.loop_detected = true;
+            }
         } else {
             message.content.push_str(text);
             send(ChatEvent::Delta { delta: text.into() });
+            if has_output_loop(&message.content) {
+                self.loop_detected = true;
+            }
         }
+        self.loop_detected
     }
 
     pub(super) fn finalize(&self, message: &mut ChatMessage, start: Instant) {
@@ -529,10 +559,19 @@ async fn run_generation(
         &mut message,
         send,
     );
+    // Cancelling the token drops the losing `stream` future, which owns the
+    // reqwest response body, so the HTTP connection to the model closes here.
     let outcome = tokio::select! {
         biased;
-        _ = token.cancelled() => Outcome::Aborted,
+        _ = token.cancelled() => {
+            if generation.loop_detected {
+                Outcome::Failed(output_loop_error())
+            } else {
+                Outcome::Aborted
+            }
+        }
         result = stream => match result {
+            _ if generation.loop_detected => Outcome::Failed(output_loop_error()),
             _ if token.is_cancelled() => Outcome::Aborted,
             Ok(()) => Outcome::Completed,
             Err(error) => Outcome::Failed(error),
@@ -624,14 +663,18 @@ async fn stream_steps(
                 Part::Text(text) => {
                     generation.chunks += i64::from(!text.is_empty());
                     splitter.feed(text, |reasoning, delta| {
-                        if !token.is_cancelled() {
-                            generation.append(message, send, reasoning, delta);
+                        if !token.is_cancelled()
+                            && generation.append(message, send, reasoning, delta)
+                        {
+                            token.cancel();
                         }
                     });
                 }
                 Part::Reasoning(text) => {
                     generation.chunks += i64::from(!text.is_empty());
-                    generation.append(message, send, true, text);
+                    if generation.append(message, send, true, text) {
+                        token.cancel();
+                    }
                 }
                 Part::Usage { prompt, completion } => {
                     round_prompt = prompt.or(round_prompt);
@@ -651,7 +694,9 @@ async fn stream_steps(
         if token.is_cancelled() {
             return Ok(());
         }
-        splitter.flush(|reasoning, delta| generation.append(message, send, reasoning, delta));
+        splitter.flush(|reasoning, delta| {
+            generation.append(message, send, reasoning, delta);
+        });
         if let Some(prompt) = round_prompt {
             generation.prompt = Some(generation.prompt.unwrap_or(0).saturating_add(prompt));
         }

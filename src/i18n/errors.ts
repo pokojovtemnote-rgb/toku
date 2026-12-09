@@ -14,6 +14,7 @@ export const enErrors = {
   "errors.memory": "Not enough memory to load this model.",
   "errors.modelNotFound": "Model not found.",
   "errors.network": "The network request failed.",
+  "errors.outputLoop": "Generation stopped: the model started repeating itself.",
   "errors.unauthorized": "The request was not authorized.",
 } as const;
 
@@ -35,5 +36,6 @@ export const ruErrors: Record<ErrorKey, string> = {
   "errors.memory": "Недостаточно памяти для загрузки модели.",
   "errors.modelNotFound": "Модель не найдена.",
   "errors.network": "Сетевой запрос не удался.",
+  "errors.outputLoop": "Генерация остановлена: модель начала повторяться.",
   "errors.unauthorized": "Запрос не авторизован.",
 };

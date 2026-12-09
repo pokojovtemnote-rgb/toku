@@ -118,11 +118,12 @@ async fn resolve_target(
                 state.db.provider_credentials(state.secrets.as_ref(), &id)
             })
             .await?;
-            if key.is_none() && !providers::preset(&profile.preset)?.key_optional {
+            if key.is_none() && !providers::key_optional(&profile.preset) {
                 return Err(providers::auth_error());
             }
+            let base_url = providers::api_base_url(&profile.base_url, profile.protocol);
             Ok(TargetEndpoint {
-                base_url: profile.base_url,
+                base_url,
                 protocol: profile.protocol,
                 preset: profile.preset,
                 key,

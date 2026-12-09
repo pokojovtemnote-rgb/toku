@@ -192,7 +192,6 @@ export const enSettings = {
   "providers.footer": "Requests go directly from this machine to the provider's Base URL. Toku does not use a proxy and does not send keys to its servers.",
   "providers.preset.custom": "Custom OpenAI-compatible",
   "providers.preset.customNote": "vLLM, LM Studio, a local server or any new API.",
-  "providers.preset.ollamaNote": "Local Ollama server on this machine.",
 } as const;
 
 export type SettingsKey = keyof typeof enSettings;
@@ -391,5 +390,4 @@ export const ruSettings: Record<SettingsKey, string> = {
   "providers.footer": "Запросы идут напрямую с этой машины на Base URL провайдера. Toku не использует прокси и не отправляет ключи на свои серверы.",
   "providers.preset.custom": "Свой OpenAI-compatible",
   "providers.preset.customNote": "vLLM, LM Studio, локальный сервер или любой новый API.",
-  "providers.preset.ollamaNote": "Локальный сервер Ollama на этой машине.",
 };

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ExternalLink, FolderOpen, X } from "lucide-react";
+import { useConfirm } from "@/components/ConfirmProvider";
 import { Select } from "@/components/Select";
 import { EnginePanel } from "@/features/engine/EnginePanel";
 import { HardwarePanel } from "@/features/hardware/HardwarePanel";
@@ -100,6 +101,7 @@ export function SettingsView() {
   const toggleTool = useUi((s) => s.toggleTool);
   const language = useUi((s) => s.settings.language) ?? detectLocale();
   const t = useT();
+  const confirm = useConfirm();
   const reducedMotion = useReducedMotion() ?? false;
 
   const backendOptions = BACKENDS.map((item) => ({
@@ -211,7 +213,33 @@ export function SettingsView() {
     }
   };
 
+  const clearWorkspace = async () => {
+    const confirmed = await confirm({
+      title: t("settings.agent.workspace"),
+      description: t("settings.agent.folderDesc"),
+      confirmLabel: t("settings.agent.clear"),
+      destructive: true,
+    });
+    if (confirmed) await chooseWorkspace(true);
+  };
+
+  const resetOnboarding = async () => {
+    const confirmed = await confirm({
+      title: t("settings.onboarding.title"),
+      description: t("settings.onboarding.desc"),
+      confirmLabel: t("settings.onboarding.showAgain"),
+    });
+    if (confirmed) save({ onboardingCompleted: false });
+  };
+
   const removeToken = async () => {
+    const confirmed = await confirm({
+      title: t("common.confirmTitle"),
+      description: t("common.cannotUndo"),
+      confirmLabel: t("common.delete"),
+      destructive: true,
+    });
+    if (!confirmed) return;
     try {
       await ipc.hfTokenSet(null);
       setTokenSaved(false);
@@ -325,7 +353,7 @@ export function SettingsView() {
                     >
                       <button
                         type="button"
-                        onClick={() => save({ onboardingCompleted: false })}
+                        onClick={() => void resetOnboarding()}
                         className={ACTION_BUTTON}
                       >
                         {t("settings.onboarding.showAgain")}
@@ -498,7 +526,7 @@ export function SettingsView() {
                         <button
                           type="button"
                           disabled={workspaceBusy || !workspaceRoot}
-                          onClick={() => void chooseWorkspace(true)}
+                          onClick={() => void clearWorkspace()}
                           className={cn(
                             ACTION_BUTTON,
                             "inline-flex items-center gap-1.5",

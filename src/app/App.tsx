@@ -1,4 +1,5 @@
 import { MotionConfig } from "framer-motion";
+import { ConfirmProvider } from "@/components/ConfirmProvider";
 import { useUi } from "@/store/ui";
 import type { UiScale } from "@/ipc/contracts";
 import { I18nProvider, resolveLocale } from "@/i18n";
@@ -27,7 +28,9 @@ export function App() {
             transformOrigin: "top left",
           }}
         >
-          <AppShell />
+          <ConfirmProvider>
+            <AppShell />
+          </ConfirmProvider>
         </div>
       </MotionConfig>
     </I18nProvider>

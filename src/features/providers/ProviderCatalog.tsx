@@ -21,7 +21,7 @@ import { useT } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { spring } from "@/lib/motion";
 import { useUi } from "@/store/ui";
-import { PROVIDER_PRESETS, type ProviderPreset } from "@/app/providers/presets";
+import { PROVIDER_PRESETS, presetById, type ProviderPreset } from "@/app/providers/presets";
 
 function ProviderIcon({
   preset,
@@ -537,10 +537,10 @@ export function ProviderCatalog() {
     void refreshProviders();
   }, [refreshProviders]);
 
-  const connected = PROVIDER_PRESETS.map((preset) => ({
-    preset,
-    profile: providers.find((profile) => profile.preset === preset.id) ?? null,
-  })).filter((item) => item.profile);
+  const connected = providers.map((profile) => ({
+    preset: presetById(profile.preset),
+    profile,
+  }));
 
   return (
     <div data-provider-catalog>

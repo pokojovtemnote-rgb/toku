@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { open } from "@tauri-apps/plugin-dialog";
-import { AlertCircle, FilePlus2, FolderOpen, Lock, Search } from "lucide-react";
+import { AlertCircle, AlertTriangle, FilePlus2, FolderOpen, Lock, Search } from "lucide-react";
 import { CompanionSlot } from "@/components/CompanionSlot";
 import { useT } from "@/i18n";
 import type { ModelsKey } from "@/i18n/models";
@@ -14,7 +14,7 @@ import type {
 import { cn } from "@/lib/cn";
 import { spring } from "@/lib/motion";
 import { useUi } from "@/store/ui";
-import { HfDetail } from "./HfDetail";
+import { HfDetail, isLowQuantModel } from "./HfDetail";
 import { ModelDetail } from "./ModelDetail";
 import { ModelBrandIcon } from "./ModelBrandIcon";
 import { RecommendedStrip } from "./RecommendedStrip";
@@ -89,6 +89,15 @@ function InstalledRow({
         <span className="flex items-center gap-2">
           <ModelBrandIcon name={model.name} />
           <span className="truncate text-[13px] text-ink">{displayName(model.name)}</span>
+          {isLowQuantModel(model) ? (
+            <span
+              title={t("models.lowQuant")}
+              aria-label={t("models.lowQuant")}
+              className="inline-grid h-4 w-4 shrink-0 place-items-center rounded border border-[#F59E0B]/40 bg-[#F59E0B]/10 text-[#F59E0B]"
+            >
+              <AlertTriangle size={9} strokeWidth={2.2} />
+            </span>
+          ) : null}
           {running ? (
             <span className="shrink-0 text-[10px] text-accent">
               {t("models.running")}

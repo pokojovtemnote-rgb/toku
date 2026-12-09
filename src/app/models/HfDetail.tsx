@@ -64,6 +64,36 @@ export function quantTag(label: string): string {
   return tokens.at(-1)?.toUpperCase() ?? label;
 }
 
+/**
+ * Low-bit quantizations (IQ1/IQ2/IQ3, plain Q2/Q3) are flagged because they
+ * tend to degrade instruction following and tool use. Q4 and above are fine.
+ * Accepts a bare quant label, a filename or a full model path.
+ */
+export function isLowQuant(value: string): boolean {
+  return value
+    .split(/[^a-z0-9]+/i)
+    .filter(Boolean)
+    .some((token) => {
+      const upper = token.toUpperCase();
+      return (
+        upper === "Q2" ||
+        upper === "Q3" ||
+        upper.startsWith("IQ1") ||
+        upper.startsWith("IQ2") ||
+        upper.startsWith("IQ3")
+      );
+    });
+}
+
+/** Checks the model name, quant label and path, which may all carry the bit. */
+export function isLowQuantModel(
+  model: Pick<LocalModel, "name" | "quantization" | "path">,
+): boolean {
+  return isLowQuant(
+    [model.name, model.quantization ?? "", model.path].join(" "),
+  );
+}
+
 /** Splits a filename into lowercase tokens used to detect variant markers. */
 function variantTokens(value: string): string[] {
   return value

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Loader2, Pencil, Plus, Trash2, Upload } from "lucide-react";
+import { useConfirm } from "@/components/ConfirmProvider";
 import { ipc, toAppError } from "@/ipc/client";
 import type { SkillView } from "@/ipc/contracts";
 import { useT } from "@/i18n";
@@ -37,6 +38,7 @@ function bytes(text: string): number {
 
 export function SkillsSettings() {
   const t = useT();
+  const confirm = useConfirm();
   const [skills, setSkills] = useState<SkillView[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -110,9 +112,13 @@ export function SkillsSettings() {
   };
 
   const remove = async (skill: SkillView) => {
-    if (!window.confirm(t("settings.skills.deleteConfirm", { name: skill.name }))) {
-      return;
-    }
+    const confirmed = await confirm({
+      title: t("common.confirmTitle"),
+      description: t("settings.skills.deleteConfirm", { name: skill.name }),
+      confirmLabel: t("common.delete"),
+      destructive: true,
+    });
+    if (!confirmed) return;
     setBusyId(skill.id);
     try {
       await ipc.skillsDelete(skill.id);

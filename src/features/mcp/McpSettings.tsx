@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Plus, RefreshCw, Server, Trash2 } from "lucide-react";
+import { useConfirm } from "@/components/ConfirmProvider";
 import { ipc, toAppError } from "@/ipc/client";
 import type { McpSaveRequest, McpServer } from "@/ipc/contracts";
 import { useI18n, useT } from "@/i18n";
@@ -396,6 +397,7 @@ export function McpSettings() {
   const [editing, setEditing] = useState<McpServer | null | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const confirm = useConfirm();
   const t = useT();
 
   const refresh = async () => {
@@ -415,7 +417,13 @@ export function McpSettings() {
   }, []);
 
   const remove = async (server: McpServer) => {
-    if (!window.confirm(t("mcp.confirmRemove", { name: server.name }))) return;
+    const confirmed = await confirm({
+      title: t("common.confirmTitle"),
+      description: t("mcp.confirmRemove", { name: server.name }),
+      confirmLabel: t("common.delete"),
+      destructive: true,
+    });
+    if (!confirmed) return;
     try {
       await ipc.mcpDelete(server.id);
       await refresh();

@@ -355,7 +355,11 @@ fn image_url_allowed(raw: &str) -> Option<String> {
     if [".svg", ".ico", ".gif"]
         .iter()
         .any(|ext| path.ends_with(ext))
+        || path.contains(".svg.")
     {
+        return None;
+    }
+    if junk_image_text(&path) {
         return None;
     }
     let mut words: Vec<&str> = path
@@ -372,6 +376,253 @@ fn image_url_allowed(raw: &str) -> Option<String> {
         return None;
     }
     Some(url.to_string())
+}
+
+const JUNK_IMAGE_WORDS: [&str; 14] = [
+    "order",
+    "medal",
+    "award",
+    "emblem",
+    "gerb",
+    "flag",
+    "map",
+    "locator",
+    "diagram",
+    "орден",
+    "медаль",
+    "герб",
+    "флаг",
+    "схема",
+];
+const QUERY_STOPWORDS: [&str; 29] = [
+    "фото",
+    "фотография",
+    "фотографии",
+    "фотки",
+    "картинка",
+    "картинки",
+    "изображение",
+    "изображения",
+    "район",
+    "как",
+    "выглядит",
+    "найди",
+    "найти",
+    "скачать",
+    "обои",
+    "photo",
+    "photos",
+    "picture",
+    "pictures",
+    "image",
+    "images",
+    "find",
+    "look",
+    "what",
+    "where",
+    "near",
+    "best",
+    "show",
+    "wallpaper",
+];
+
+fn image_tokens(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'%' && at + 2 < bytes.len() {
+            let hex = |byte: u8| match byte {
+                b'0'..=b'9' => Some(byte - b'0'),
+                b'a'..=b'f' => Some(byte - b'a' + 10),
+                b'A'..=b'F' => Some(byte - b'A' + 10),
+                _ => None,
+            };
+            if let (Some(high), Some(low)) = (hex(bytes[at + 1]), hex(bytes[at + 2])) {
+                out.push(high * 16 + low);
+                at += 3;
+                continue;
+            }
+        }
+        out.push(bytes[at]);
+        at += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn junk_image_text(text: &str) -> bool {
+    let tokens = image_tokens(&percent_decode(text));
+    if tokens.iter().any(|token| {
+        JUNK_IMAGE_WORDS.iter().any(|word| {
+            if *word == token {
+                return true;
+            }
+            if token
+                .strip_suffix('s')
+                .is_some_and(|singular| singular == *word)
+            {
+                return true;
+            }
+            token.chars().any(is_cyrillic)
+                && word.chars().count() >= 4
+                && word.chars().take(4).eq(token.chars().take(4))
+        })
+    }) {
+        return true;
+    }
+    tokens
+        .windows(3)
+        .any(|window| window == ["coat", "of", "arms"])
+}
+
+fn is_cyrillic(character: char) -> bool {
+    matches!(character as u32, 0x0400..=0x04ff)
+}
+
+fn latinize(text: &str) -> String {
+    text.chars()
+        .map(|character| match character {
+            'а' => 'a',
+            'б' => 'b',
+            'в' => 'v',
+            'г' => 'g',
+            'д' => 'd',
+            'е' | 'ё' | 'э' => 'e',
+            'ж' => 'z',
+            'з' => 'z',
+            'и' | 'й' => 'i',
+            'к' => 'k',
+            'л' => 'l',
+            'м' => 'm',
+            'н' => 'n',
+            'о' => 'o',
+            'п' => 'p',
+            'р' => 'r',
+            'с' => 's',
+            'т' => 't',
+            'у' => 'u',
+            'ф' => 'f',
+            'х' => 'h',
+            'ц' => 'c',
+            'ч' => 'c',
+            'ш' => 's',
+            'щ' => 's',
+            'ъ' | 'ь' => '\0',
+            'ы' => 'y',
+            'ю' => 'u',
+            'я' => 'a',
+            other => other,
+        })
+        .filter(|character| *character != '\0')
+        .collect()
+}
+
+fn is_query_stopword(token: &str) -> bool {
+    QUERY_STOPWORDS.iter().any(|stopword| {
+        if *stopword == token {
+            return true;
+        }
+        let cyrillic = token.chars().any(is_cyrillic);
+        cyrillic
+            && stopword.chars().count() >= 4
+            && stopword.chars().take(4).eq(token.chars().take(4))
+    })
+}
+
+fn significant_terms(query: &str) -> Vec<String> {
+    let mut terms: Vec<String> = Vec::new();
+    for token in image_tokens(query) {
+        let length = token.chars().count();
+        if length < 4
+            || token.chars().all(|character| character.is_ascii_digit())
+            || is_query_stopword(&token)
+        {
+            continue;
+        }
+        if !terms.contains(&token) {
+            terms.push(token);
+        }
+    }
+    terms
+}
+
+fn topic_terms(query: &str) -> Vec<String> {
+    let terms = significant_terms(query);
+    let specific: Vec<String> = terms
+        .iter()
+        .filter(|term| term.chars().count() >= 5)
+        .cloned()
+        .collect();
+    if specific.is_empty() {
+        terms
+    } else {
+        // Longer words are the subject; four-letter Cyrillic words left in the
+        // query are mostly prepositions or bare place modifiers ("сочи").
+        specific
+    }
+}
+
+fn term_matches_token(term: &str, token: &str) -> bool {
+    let term_length = term.chars().count();
+    let token_length = token.chars().count();
+    if term.chars().any(is_cyrillic) || token.chars().any(is_cyrillic) {
+        // Cyrillic inflects: хосты / хоста / хосте share the first four letters.
+        // Four-letter words change the final letter, so compare three there.
+        let take = (if term_length == 4 { 3 } else { 4 })
+            .min(term_length)
+            .min(token_length);
+        let term_prefix: String = term.chars().take(take).collect();
+        let token_prefix: String = token.chars().take(take).collect();
+        if take >= 3
+            && (term_prefix == token_prefix || latinize(&term_prefix) == latinize(&token_prefix))
+        {
+            return true;
+        }
+    }
+    term == token || (term_length >= 4 && token.starts_with(term))
+}
+
+fn wiki_title_relevant(query: &str, title: &str) -> bool {
+    let terms = topic_terms(query);
+    if terms.is_empty() {
+        return true;
+    }
+    let tokens = image_tokens(title);
+    terms
+        .iter()
+        .any(|term| tokens.iter().any(|token| term_matches_token(term, token)))
+}
+
+fn wiki_search_query(query: &str) -> String {
+    let terms = topic_terms(query);
+    if terms.is_empty() {
+        query.trim().to_owned()
+    } else {
+        terms.join(" ")
+    }
+}
+
+fn image_candidate_allowed(query: &str, candidate: &ImageCandidate, relevant: bool) -> bool {
+    if image_url_allowed(&candidate.url).is_none() || junk_image_text(&candidate.title) {
+        return false;
+    }
+    !relevant || wiki_title_relevant(query, &candidate.title)
+}
+
+fn prefer_photos(candidates: &mut [ImageCandidate]) {
+    candidates.sort_by_key(|candidate| {
+        reqwest::Url::parse(&candidate.url)
+            .ok()
+            .is_some_and(|url| url.path().to_lowercase().ends_with(".png"))
+    });
 }
 
 fn sniff_image(bytes: &[u8]) -> Option<&'static str> {
@@ -475,6 +726,9 @@ struct ImageCandidate {
 }
 
 async fn load_image(candidate: &ImageCandidate) -> Option<Value> {
+    if !image_candidate_allowed("", candidate, false) {
+        return None;
+    }
     if candidate
         .hint_width
         .zip(candidate.hint_height)
@@ -640,13 +894,14 @@ async fn duckduckgo_images(query: &str) -> Vec<ImageCandidate> {
                     let url = item["image"]
                         .as_str()
                         .or_else(|| item["thumbnail"].as_str())?;
-                    Some(ImageCandidate {
+                    let candidate = ImageCandidate {
                         url: url.to_owned(),
                         title: item["title"].as_str().unwrap_or_default().to_owned(),
                         page: item["url"].as_str().map(str::to_owned),
                         hint_width: item["width"].as_u64().map(|value| value as u32),
                         hint_height: item["height"].as_u64().map(|value| value as u32),
-                    })
+                    };
+                    image_candidate_allowed(query, &candidate, false).then_some(candidate)
                 })
                 .take(12)
                 .collect()
@@ -666,12 +921,15 @@ async fn open_graph_images(results: &[Value]) -> Vec<ImageCandidate> {
             page_images(&html, page)
                 .into_iter()
                 .take(3)
-                .map(|image| ImageCandidate {
-                    url: image,
-                    title: title.clone(),
-                    page: Some(page.to_owned()),
-                    hint_width: None,
-                    hint_height: None,
+                .filter_map(|image| {
+                    let candidate = ImageCandidate {
+                        url: image,
+                        title: title.clone(),
+                        page: Some(page.to_owned()),
+                        hint_width: None,
+                        hint_height: None,
+                    };
+                    image_candidate_allowed("", &candidate, false).then_some(candidate)
                 })
                 .collect::<Vec<_>>(),
         )
@@ -707,13 +965,14 @@ async fn searxng_images(base: &str, query: &str) -> Vec<ImageCandidate> {
                     let image = item["img_src"]
                         .as_str()
                         .or_else(|| item["thumbnail_src"].as_str())?;
-                    Some(ImageCandidate {
+                    let candidate = ImageCandidate {
                         url: image.to_owned(),
                         title: item["title"].as_str().unwrap_or_default().to_owned(),
                         page: item["url"].as_str().map(str::to_owned),
                         hint_width: item["width"].as_u64().map(|value| value as u32),
                         hint_height: item["height"].as_u64().map(|value| value as u32),
-                    })
+                    };
+                    image_candidate_allowed(query, &candidate, false).then_some(candidate)
                 })
                 .take(12)
                 .collect()
@@ -723,6 +982,7 @@ async fn searxng_images(base: &str, query: &str) -> Vec<ImageCandidate> {
 
 async fn wikipedia_images(query: &str) -> Vec<ImageCandidate> {
     let mut out = Vec::new();
+    let search = wiki_search_query(query);
     for lang in wiki_languages(query) {
         let mut url = reqwest::Url::parse(&format!("https://{lang}.wikipedia.org/w/api.php"))
             .expect("static Wikipedia URL");
@@ -730,7 +990,7 @@ async fn wikipedia_images(query: &str) -> Vec<ImageCandidate> {
             .append_pair("action", "query")
             .append_pair("format", "json")
             .append_pair("generator", "search")
-            .append_pair("gsrsearch", query)
+            .append_pair("gsrsearch", &search)
             .append_pair("gsrlimit", "4")
             .append_pair("prop", "pageimages|info")
             .append_pair("inprop", "url")
@@ -747,7 +1007,7 @@ async fn wikipedia_images(query: &str) -> Vec<ImageCandidate> {
         };
         out.extend(pages.values().filter_map(|page| {
             let image = page["thumbnail"]["source"].as_str()?;
-            Some(ImageCandidate {
+            let candidate = ImageCandidate {
                 url: image.to_owned(),
                 title: page["title"].as_str().unwrap_or_default().to_owned(),
                 page: page["fullurl"].as_str().map(str::to_owned),
@@ -757,10 +1017,11 @@ async fn wikipedia_images(query: &str) -> Vec<ImageCandidate> {
                 hint_height: page["thumbnail"]["height"]
                     .as_u64()
                     .map(|value| value as u32),
-            })
+            };
+            image_candidate_allowed(query, &candidate, true).then_some(candidate)
         }));
         if out.len() < 3 {
-            out.extend(wiki_article_images(lang, query).await);
+            out.extend(wiki_article_images(lang, query, &search).await);
         }
         if out.len() >= 4 {
             break;
@@ -769,7 +1030,7 @@ async fn wikipedia_images(query: &str) -> Vec<ImageCandidate> {
     out
 }
 
-async fn wiki_article_images(lang: &str, query: &str) -> Vec<ImageCandidate> {
+async fn wiki_article_images(lang: &str, query: &str, search: &str) -> Vec<ImageCandidate> {
     let Ok(mut list_url) = reqwest::Url::parse(&format!("https://{lang}.wikipedia.org/w/api.php"))
     else {
         return Vec::new();
@@ -779,10 +1040,10 @@ async fn wiki_article_images(lang: &str, query: &str) -> Vec<ImageCandidate> {
         .append_pair("action", "query")
         .append_pair("format", "json")
         .append_pair("generator", "search")
-        .append_pair("gsrsearch", query)
-        .append_pair("gsrlimit", "3")
+        .append_pair("gsrsearch", search)
+        .append_pair("gsrlimit", "5")
         .append_pair("prop", "images")
-        .append_pair("imlimit", "12");
+        .append_pair("imlimit", "50");
     let Ok((_, body)) = request(list_url.as_str()).await else {
         return Vec::new();
     };
@@ -794,6 +1055,9 @@ async fn wiki_article_images(lang: &str, query: &str) -> Vec<ImageCandidate> {
         .map(|pages| {
             pages
                 .values()
+                .filter(|page| {
+                    wiki_title_relevant(query, page["title"].as_str().unwrap_or_default())
+                })
                 .filter_map(|page| page["images"].as_array())
                 .flatten()
                 .filter_map(|image| image["title"].as_str())
@@ -836,7 +1100,7 @@ async fn wiki_article_images(lang: &str, query: &str) -> Vec<ImageCandidate> {
                 .filter_map(|page| {
                     let info = &page["imageinfo"][0];
                     let url = info["thumburl"].as_str().or_else(|| info["url"].as_str())?;
-                    Some(ImageCandidate {
+                    let candidate = ImageCandidate {
                         url: url.to_owned(),
                         title: page["title"]
                             .as_str()
@@ -846,7 +1110,8 @@ async fn wiki_article_images(lang: &str, query: &str) -> Vec<ImageCandidate> {
                         page: info["descriptionurl"].as_str().map(str::to_owned),
                         hint_width: None,
                         hint_height: None,
-                    })
+                    };
+                    image_candidate_allowed(query, &candidate, true).then_some(candidate)
                 })
                 .collect()
         })
@@ -880,7 +1145,7 @@ async fn commons_images(query: &str) -> Vec<ImageCandidate> {
                 .filter_map(|page| {
                     let info = &page["imageinfo"][0];
                     let image = info["thumburl"].as_str().or_else(|| info["url"].as_str())?;
-                    Some(ImageCandidate {
+                    let candidate = ImageCandidate {
                         url: image.to_owned(),
                         title: page["title"]
                             .as_str()
@@ -890,7 +1155,8 @@ async fn commons_images(query: &str) -> Vec<ImageCandidate> {
                         page: info["descriptionurl"].as_str().map(str::to_owned),
                         hint_width: None,
                         hint_height: None,
-                    })
+                    };
+                    image_candidate_allowed(query, &candidate, true).then_some(candidate)
                 })
                 .collect()
         })
@@ -926,7 +1192,7 @@ async fn openverse_images(query: &str) -> Vec<ImageCandidate> {
                     let image = item["thumbnail"]
                         .as_str()
                         .or_else(|| item["url"].as_str())?;
-                    Some(ImageCandidate {
+                    let candidate = ImageCandidate {
                         url: image.to_owned(),
                         title: item["title"].as_str().unwrap_or_default().to_owned(),
                         page: item["foreign_landing_url"]
@@ -935,7 +1201,8 @@ async fn openverse_images(query: &str) -> Vec<ImageCandidate> {
                             .map(str::to_owned),
                         hint_width: item["width"].as_u64().map(|value| value as u32),
                         hint_height: item["height"].as_u64().map(|value| value as u32),
-                    })
+                    };
+                    image_candidate_allowed(query, &candidate, false).then_some(candidate)
                 })
                 .take(8)
                 .collect()
@@ -958,6 +1225,8 @@ async fn images_for(query: &str, searxng: Option<&str>, results: &[Value]) -> Ve
     if candidates.len() < 4 {
         candidates.extend(openverse_images(query).await);
     }
+    candidates.retain(|candidate| image_candidate_allowed(query, candidate, false));
+    prefer_photos(&mut candidates);
     let mut seen_urls = std::collections::HashSet::new();
     let mut per_domain = std::collections::HashMap::new();
     candidates.retain(|candidate| {
@@ -1148,6 +1417,12 @@ mod tests {
             let value = search(query, None, true).await.expect("search works");
             let images = value["images"].as_array().expect("images array");
             println!("{query}: {} images", images.len());
+            if let Some(first) = images.first() {
+                println!(
+                    "first: {} | {} | {}",
+                    first["title"], first["domain"], first["sourceUrl"]
+                );
+            }
             assert!(!images.is_empty(), "expected an image for {query}");
             for image in images {
                 assert!(image["width"].as_u64().unwrap_or_default() >= 240);
@@ -1187,6 +1462,136 @@ mod tests {
     fn russian_queries_use_russian_wikipedia() {
         assert_eq!(wiki_languages("фото хосты район сочи"), vec!["ru", "en"]);
         assert_eq!(wiki_languages("SpaceX Starship"), vec!["en"]);
+    }
+
+    #[test]
+    fn rejects_heraldry_and_medal_images() {
+        for text in [
+            "Order of the Patriotic War",
+            "Medal for the Defence of Sochi",
+            "Award ceremony photo",
+            "Coat_of_Arms_of_Sochi",
+            "Emblem of the city",
+            "Sochi gerb",
+            "Flag of Sochi",
+            "Sochi map",
+            "Locator map of Sochi",
+            "District diagram",
+            "Орден Отечественной войны",
+            "Медаль за оборону",
+            "Герб Сочи",
+            "Флаг Сочи",
+            "Схема района",
+        ] {
+            assert!(junk_image_text(text), "should reject {text}");
+        }
+        for url in [
+            "https://upload.wikimedia.org/wikipedia/commons/Order_of_the_Patriotic_War.png",
+            "https://upload.wikimedia.org/wikipedia/commons/Medal_defence.png",
+            "https://upload.wikimedia.org/wikipedia/commons/Coat_of_Arms_of_Sochi.png",
+            "https://upload.wikimedia.org/wikipedia/commons/Flag_of_Sochi.png",
+            "https://upload.wikimedia.org/wikipedia/commons/Sochi_map.png",
+            "https://upload.wikimedia.org/wikipedia/commons/Locator_diagram.png",
+            "https://upload.wikimedia.org/wikipedia/commons/Khost_in_Afghanistan.svg.png",
+            "https://upload.wikimedia.org/wikipedia/commons/%D0%9E%D1%80%D0%B4%D0%B5%D0%BD_%D0%9E%D1%82%D0%B5%D1%87%D0%B5%D1%81%D1%82%D0%B2%D0%B5%D0%BD%D0%BD%D0%BE%D0%B9_%D0%B2%D0%BE%D0%B9%D0%BD%D1%8B.png",
+        ] {
+            assert!(image_url_allowed(url).is_none(), "should reject {url}");
+        }
+        for text in [
+            "Хоста Зибольда",
+            "Hosta sieboldiana",
+            "Starship launch",
+            "Moscow weather",
+        ] {
+            assert!(!junk_image_text(text), "should keep {text}");
+        }
+    }
+
+    #[test]
+    fn ignores_irrelevant_wikipedia_articles() {
+        assert!(!wiki_title_relevant(
+            "фото хосты район сочи",
+            "История Сочи"
+        ));
+        assert!(wiki_title_relevant("фото хосты район сочи", "Хоста"));
+        assert!(wiki_title_relevant(
+            "фото хосты район сочи",
+            "Hosta sieboldiana"
+        ));
+        assert!(wiki_title_relevant("SpaceX Starship", "SpaceX Starship"));
+        assert!(wiki_title_relevant(
+            "SpaceX Starship",
+            "Starship flight test"
+        ));
+        assert!(wiki_title_relevant("фото розы", "Роза"));
+        assert!(!wiki_title_relevant("фото розы", "История Сочи"));
+        assert_eq!(wiki_search_query("фото хосты район сочи"), "хосты");
+        assert_eq!(wiki_search_query("SpaceX Starship"), "spacex starship");
+    }
+
+    #[test]
+    fn keeps_hosta_photo_candidate() {
+        let candidate = ImageCandidate {
+            url: "https://upload.wikimedia.org/wikipedia/commons/Hosta_sieboldiana.jpg".to_owned(),
+            title: "Хоста Зибольда".to_owned(),
+            page: Some("https://ru.wikipedia.org/wiki/Хоста".to_owned()),
+            hint_width: Some(1280),
+            hint_height: Some(960),
+        };
+        assert!(image_candidate_allowed(
+            "фото хосты район сочи",
+            &candidate,
+            true
+        ));
+    }
+
+    #[test]
+    fn keeps_space_com_hero_for_english_query() {
+        let candidate = ImageCandidate {
+            url: "https://cdn.mos.cms.futurecdn.net/starship-launch.jpg".to_owned(),
+            title: "SpaceX Starship launch".to_owned(),
+            page: Some("https://www.space.com/spacex-starship".to_owned()),
+            hint_width: Some(1600),
+            hint_height: Some(900),
+        };
+        assert!(image_candidate_allowed(
+            "SpaceX Starship",
+            &candidate,
+            false
+        ));
+    }
+
+    #[test]
+    fn orders_png_candidates_after_photos() {
+        let candidate = |url: &str| ImageCandidate {
+            url: url.to_owned(),
+            title: "Hosta".to_owned(),
+            page: None,
+            hint_width: None,
+            hint_height: None,
+        };
+        let mut candidates = vec![
+            candidate("https://example.com/hosta-logo.png"),
+            candidate("https://example.com/hosta.jpg"),
+            candidate("https://example.com/hosta-2.png"),
+            candidate("https://example.com/hosta.webp"),
+        ];
+        prefer_photos(&mut candidates);
+        assert!(candidates[0].url.ends_with(".jpg"));
+        assert!(candidates[1].url.ends_with(".webp"));
+        assert!(candidates[2].url.ends_with(".png"));
+        assert!(candidates[3].url.ends_with(".png"));
+    }
+
+    #[test]
+    fn page_images_drop_medal_links() {
+        let html = r#"<html><head>
+              <meta property="og:image" content="/medal/Order_of_the_Patriotic_War.png">
+            </head><body>
+              <img src="/photos/hosta.jpg">
+            </body></html>"#;
+        let images = page_images(html, "https://example.com/sochi");
+        assert_eq!(images, vec!["https://example.com/photos/hosta.jpg"]);
     }
 
     fn png_bytes(width: u32, height: u32) -> Vec<u8> {
