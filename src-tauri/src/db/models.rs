@@ -248,6 +248,18 @@ mod tests {
     use super::*;
     use crate::models::import_paths;
 
+    /// Resolve the temp root first: on macOS `/var` is a symlink and the
+    /// deleter intentionally refuses symlinked parents, so a raw tempdir
+    /// path would never be deletable.
+    fn tempdir() -> tempfile::TempDir {
+        let base =
+            std::fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir());
+        tempfile::Builder::new()
+            .prefix("toku-test-")
+            .tempdir_in(base)
+            .unwrap()
+    }
+
     fn model_at(path: &Path) -> LocalModel {
         let mut file = fs::File::create(path).unwrap();
         file.write_all(b"GGUF\x03\0\0\0").unwrap();
@@ -264,7 +276,7 @@ mod tests {
 
     #[test]
     fn upgrading_v1_preserves_settings_and_deduplicates_saved_models() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempdir();
         let path = dir.path().join("old.db");
         let connection = Connection::open(&path).unwrap();
         connection
@@ -295,7 +307,7 @@ mod tests {
 
     #[test]
     fn opening_db_repairs_previously_saved_quantization() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempdir();
         let db_path = dir.path().join("app.db");
         let db = Db::open(&db_path).unwrap();
         let mut model = model_at(&dir.path().join("Qwen3-VL-4B-Instruct-UD-IQ1_S.gguf"));
@@ -318,7 +330,7 @@ mod tests {
 
     #[test]
     fn deletion_without_files_preserves_disk() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempdir();
         let db = Db::open(&dir.path().join("app.db")).unwrap();
         let mut model = model_at(&dir.path().join("model.gguf"));
         model.source = "huggingface".into();
@@ -336,7 +348,7 @@ mod tests {
 
     #[test]
     fn deletion_removes_shards_projector_and_sidecars() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempdir();
         let db = Db::open(&dir.path().join("app.db")).unwrap();
         let mut model = model_at(&dir.path().join("model.gguf"));
         let shard = dir.path().join("shard.gguf");
@@ -373,7 +385,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn deletion_removes_leaf_links_but_does_not_follow_parent_links() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempdir();
         let db = Db::open(&dir.path().join("app.db")).unwrap();
         let mut model = model_at(&dir.path().join("model.gguf"));
         let target = dir.path().join("target");
@@ -402,7 +414,7 @@ mod tests {
     fn deletion_keeps_database_row_when_a_file_is_locked() {
         use std::os::windows::fs::OpenOptionsExt;
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempdir();
         let db = Db::open(&dir.path().join("app.db")).unwrap();
         let model = model_at(&dir.path().join("model.gguf"));
         fs::write(with_suffix(&model.path, ".part"), b"keep going").unwrap();
