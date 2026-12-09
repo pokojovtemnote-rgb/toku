@@ -131,7 +131,7 @@ export const ipc = {
     if (!isTauri()) {
       return {
         name: "Toku",
-        version: "0.2.0",
+        version: "0.2.1",
         tauriVersion: "browser-preview",
         platform: navigator.platform || "web",
       };

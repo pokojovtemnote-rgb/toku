@@ -10,7 +10,7 @@
 ![License](https://img.shields.io/badge/License-MIT-3DA639?logo=opensourceinitiative&logoColor=white)
 [![CI](https://github.com/pokojovtemnote-rgb/toku/actions/workflows/ci.yml/badge.svg)](https://github.com/pokojovtemnote-rgb/toku/actions/workflows/ci.yml)
 
-[![Скачать v0.2.0](https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C-v0.2.0-5e6ad2?logo=github&logoColor=white)](https://github.com/pokojovtemnote-rgb/toku/releases/tag/v0.2.0)
+[![Скачать v0.2.1](https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C-v0.2.1-5e6ad2?logo=github&logoColor=white)](https://github.com/pokojovtemnote-rgb/toku/releases/tag/v0.2.1)
 
 **Локальный AI-десктоп. Ваши модели, ваша машина, ваши данные.**
 
@@ -44,12 +44,12 @@ Toku — это десктопная AI-студия: запускает GGUF-м
 
 ## Скачать
 
-Готовые сборки для Windows — в разделе [Releases](https://github.com/pokojovtemnote-rgb/toku/releases/tag/v0.2.0):
+Готовые сборки для Windows — в разделе [Releases](https://github.com/pokojovtemnote-rgb/toku/releases/tag/v0.2.1):
 
 | Платформа | Пакет |
 |---|---|
-| Windows 10/11 x64 | [Toku_0.2.0_x64-setup.exe](https://github.com/pokojovtemnote-rgb/toku/releases/download/v0.2.0/Toku_0.2.0_x64-setup.exe) — рекомендуемый установщик |
-| Windows 10/11 x64 | [Toku_0.2.0_x64_en-US.msi](https://github.com/pokojovtemnote-rgb/toku/releases/download/v0.2.0/Toku_0.2.0_x64_en-US.msi) — MSI для централизованной установки |
+| Windows 10/11 x64 | [Toku_0.2.1_x64-setup.exe](https://github.com/pokojovtemnote-rgb/toku/releases/download/v0.2.1/Toku_0.2.1_x64-setup.exe) — рекомендуемый установщик |
+| Windows 10/11 x64 | [Toku_0.2.1_x64_en-US.msi](https://github.com/pokojovtemnote-rgb/toku/releases/download/v0.2.1/Toku_0.2.1_x64_en-US.msi) — MSI для централизованной установки |
 
 Сборок под macOS и Linux пока нет. Установщик для Windows не подписан, поэтому SmartScreen может показать «Windows защитила ваш компьютер» — нажмите **Подробнее → Выполнить в любом случае**. Если не доверяете готовым бинарникам, соберите приложение из исходников.
 

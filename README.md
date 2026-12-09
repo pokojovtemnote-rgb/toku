@@ -10,7 +10,7 @@
 ![License](https://img.shields.io/badge/License-MIT-3DA639?logo=opensourceinitiative&logoColor=white)
 [![CI](https://github.com/pokojovtemnote-rgb/toku/actions/workflows/ci.yml/badge.svg)](https://github.com/pokojovtemnote-rgb/toku/actions/workflows/ci.yml)
 
-[![Download v0.2.0](https://img.shields.io/badge/Download-v0.2.0-5e6ad2?logo=github&logoColor=white)](https://github.com/pokojovtemnote-rgb/toku/releases/tag/v0.2.0)
+[![Download v0.2.1](https://img.shields.io/badge/Download-v0.2.1-5e6ad2?logo=github&logoColor=white)](https://github.com/pokojovtemnote-rgb/toku/releases/tag/v0.2.1)
 
 **A local-first AI desktop app. Your models, your machine, your data.**
 
@@ -44,12 +44,12 @@ Toku is a desktop AI studio: it runs GGUF models locally with zero-config hardwa
 
 ## Download
 
-Grab the latest Windows build from [Releases](https://github.com/pokojovtemnote-rgb/toku/releases/tag/v0.2.0):
+Grab the latest Windows build from [Releases](https://github.com/pokojovtemnote-rgb/toku/releases/tag/v0.2.1):
 
 | Platform | Package |
 |---|---|
-| Windows 10/11 x64 | [Toku_0.2.0_x64-setup.exe](https://github.com/pokojovtemnote-rgb/toku/releases/download/v0.2.0/Toku_0.2.0_x64-setup.exe) — recommended installer |
-| Windows 10/11 x64 | [Toku_0.2.0_x64_en-US.msi](https://github.com/pokojovtemnote-rgb/toku/releases/download/v0.2.0/Toku_0.2.0_x64_en-US.msi) — MSI for managed deployments |
+| Windows 10/11 x64 | [Toku_0.2.1_x64-setup.exe](https://github.com/pokojovtemnote-rgb/toku/releases/download/v0.2.1/Toku_0.2.1_x64-setup.exe) — recommended installer |
+| Windows 10/11 x64 | [Toku_0.2.1_x64_en-US.msi](https://github.com/pokojovtemnote-rgb/toku/releases/download/v0.2.1/Toku_0.2.1_x64_en-US.msi) — MSI for managed deployments |
 
 macOS and Linux builds are not published yet. On Windows, the installer is unsigned, so SmartScreen may show "Windows protected your PC" — click **More info → Run anyway**. The source is here if you prefer to build it yourself.
 
