@@ -98,6 +98,8 @@ pub(crate) struct ChatStreamReq {
     pub temperature: Option<f64>,
     pub max_tokens: Option<u32>,
     pub tools: Option<crate::tools::Toggles>,
+    #[serde(default)]
+    pub skills: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -115,6 +117,8 @@ pub(crate) struct ChatMessage {
     pub prompt_tokens: Option<i64>,
     pub completion_tokens: Option<i64>,
     pub attachments: Vec<ChatAttachment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_steps: Option<serde_json::Value>,
     pub created_at_ms: i64,
 }
 

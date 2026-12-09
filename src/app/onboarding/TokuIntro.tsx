@@ -3,7 +3,9 @@ import { motion, useReducedMotion } from "framer-motion";
 import { useT } from "@/i18n";
 
 const WORD = ["T", "o", "k", "u"];
-const BODY = { width: 96, height: 84 };
+const BODY = { width: 108, height: 108 };
+const EYES = { width: 11, height: 21, gap: 24 };
+const ACCENT_DOT = { size: 9, top: 28, right: 13 };
 const LETTER_SPRING = { type: "spring", stiffness: 280, damping: 18, mass: 0.9 } as const;
 const BODY_SPRING = { ...LETTER_SPRING, stiffness: 250, damping: 27, mass: 1 };
 const EYE_SPRING = { ...LETTER_SPRING, stiffness: 360, damping: 24, mass: 0.8 };
@@ -130,7 +132,7 @@ export function TokuIntro({ onDone }: { onDone: () => void }) {
         <span aria-hidden>
           <span ref={anchorRef} className="relative inline-block h-[0.135em] w-[0.135em]">
             <motion.span
-              className={`${reduced ? "fixed top-1/2 left-1/2" : "absolute top-1/2 left-1/2"} block rounded-[42px]`}
+              className={`${reduced ? "fixed top-1/2 left-1/2" : "absolute top-1/2 left-1/2"} block rounded-[54px]`}
               style={{ translate: "-50% -50%" }}
               initial={reduced ? false : { opacity: 0, x: 0, y: -84 }}
               animate={{
@@ -165,17 +167,30 @@ export function TokuIntro({ onDone }: { onDone: () => void }) {
                     transition={pacedSpring(EYE_SPRING, pace)}
                   >
                     <motion.span
-                      className="flex gap-[21px]"
+                      className="flex"
+                      style={{ gap: EYES.gap }}
                       initial={reduced ? false : { scaleY: 1 }}
                       animate={reduced ? { scaleY: 1 } : { scaleY: [1, 0.08, 1] }}
                       transition={{ delay: 0.23 * pace, duration: 0.15 * pace, ease: "easeInOut" }}
                     >
-                      <span className="h-[19px] w-[10px] rounded-full bg-canvas" />
-                      <span className="h-[19px] w-[10px] rounded-full bg-canvas" />
+                      <span
+                        className="rounded-full bg-canvas"
+                        style={{ width: EYES.width, height: EYES.height }}
+                      />
+                      <span
+                        className="rounded-full bg-canvas"
+                        style={{ width: EYES.width, height: EYES.height }}
+                      />
                     </motion.span>
                   </motion.span>
                   <motion.span
-                    className="absolute top-5 right-3 h-2 w-2 rounded-full bg-accent-hover"
+                    className="absolute rounded-full bg-accent-hover"
+                    style={{
+                      width: ACCENT_DOT.size,
+                      height: ACCENT_DOT.size,
+                      top: ACCENT_DOT.top,
+                      right: ACCENT_DOT.right,
+                    }}
                     initial={reduced ? false : { opacity: 0, scale: 0.5 }}
                     animate={{ opacity: 1, scale: 1 }}
                     transition={{ ...pacedSpring(EYE_SPRING, pace), delay: 0.12 * pace }}
@@ -192,7 +207,7 @@ export function TokuIntro({ onDone }: { onDone: () => void }) {
           initial={reduced ? false : { opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.24 * pace, ease: "easeOut" }}
-          className="absolute inset-x-0 top-[calc(50%+64px)] flex flex-col items-center text-center"
+          className="absolute inset-x-0 top-[calc(50%+74px)] flex flex-col items-center text-center"
         >
           <div className="text-[19px] font-medium tracking-[-0.02em] text-ink">
             {t("onboarding.introHello")}

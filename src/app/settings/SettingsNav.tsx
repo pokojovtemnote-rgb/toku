@@ -7,6 +7,7 @@ import {
   Search,
   Settings2,
   ShieldCheck,
+  Sparkles,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useT } from "@/i18n";
@@ -21,6 +22,7 @@ export type SettingsSection =
   | "agent"
   | "search"
   | "mcp"
+  | "skills"
   | "about";
 
 interface Tint {
@@ -99,6 +101,12 @@ const ITEMS: NavItem[] = [
     tint: TINTS.rose,
   },
   { id: "mcp", labelKey: "settings.nav.mcp", icon: Plug, tint: TINTS.zinc },
+  {
+    id: "skills",
+    labelKey: "settings.nav.skills",
+    icon: Sparkles,
+    tint: TINTS.violet,
+  },
   {
     id: "about",
     labelKey: "settings.nav.about",

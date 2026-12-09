@@ -5,4 +5,5 @@ pub(crate) mod hardware;
 pub(crate) mod models;
 pub(crate) mod providers;
 pub(crate) mod settings;
+pub(crate) mod skills;
 pub(crate) mod tools;

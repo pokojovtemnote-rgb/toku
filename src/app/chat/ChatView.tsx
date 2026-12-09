@@ -99,6 +99,19 @@ function MessageActions({
   );
 }
 
+function stripToolMarkup(text: string): string {
+  let output = text;
+  for (;;) {
+    const start = output.indexOf("<tool_call>");
+    if (start < 0) {
+      return output;
+    }
+    const end = output.indexOf("</tool_call>", start);
+    const before = output.slice(0, start);
+    output = end < 0 ? before : before + output.slice(end + "</tool_call>".length);
+  }
+}
+
 function AssistantRow({
   message,
   last,
@@ -156,8 +169,8 @@ function AssistantRow({
             {steps.map((step) => <ToolCard key={`${step.streamId}:${step.callId}`} step={step} />)}
           </div>
         ) : null}
-        {message.content ? (
-          <Markdown content={message.content} />
+        {stripToolMarkup(message.content) ? (
+          <Markdown content={stripToolMarkup(message.content)} />
         ) : live && toolStatus !== "waiting" && toolStatus !== "running" ? (
           <ThinkingDots />
         ) : null}

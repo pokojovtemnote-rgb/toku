@@ -52,6 +52,11 @@ pub(crate) const PRESETS: &[ProviderPreset] = &[
         "https://generativelanguage.googleapis.com/v1beta/openai",
     ),
     ProviderPreset::new("openrouter", "OpenRouter", "https://openrouter.ai/api/v1"),
+    ProviderPreset::new(
+        "opencode-go",
+        "OpenCode Go",
+        "https://opencode.ai/zen/go/v1",
+    ),
     ProviderPreset::new("groq", "Groq", "https://api.groq.com/openai/v1"),
     ProviderPreset::new("xai", "xAI", "https://api.x.ai/v1"),
     ProviderPreset::new("mistral", "Mistral", "https://api.mistral.ai/v1"),

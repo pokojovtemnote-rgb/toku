@@ -538,27 +538,57 @@ fn vqd_token(html: &str) -> Option<String> {
     None
 }
 
-fn meta_image(html: &str, page: &str) -> Option<String> {
+fn page_images(html: &str, page: &str) -> Vec<String> {
     let document = Html::parse_document(html);
+    let Ok(base) = reqwest::Url::parse(page) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |raw: &str| {
+        if out.len() >= 8 {
+            return;
+        }
+        if let Ok(resolved) = base.join(raw) {
+            if let Some(url) = image_url_allowed(resolved.as_str()) {
+                if !out.contains(&url) {
+                    out.push(url);
+                }
+            }
+        }
+    };
     for selector in [
         "meta[property='og:image']",
         "meta[name='twitter:image']",
         "meta[name='twitter:image:src']",
     ] {
-        let selector = Selector::parse(selector).ok()?;
-        if let Some(content) = document
-            .select(&selector)
-            .next()
-            .and_then(|node| node.value().attr("content"))
-        {
-            let base = reqwest::Url::parse(page).ok()?;
-            let resolved = base.join(content).ok()?;
-            if let Some(url) = image_url_allowed(resolved.as_str()) {
-                return Some(url);
+        if let Ok(selector) = Selector::parse(selector) {
+            for node in document.select(&selector) {
+                if let Some(content) = node.value().attr("content") {
+                    push(content);
+                }
             }
         }
     }
-    None
+    if let Ok(selector) = Selector::parse("img") {
+        for image in document.select(&selector).take(40) {
+            for attribute in ["src", "data-src", "data-lazy-src"] {
+                if let Some(value) = image.value().attr(attribute) {
+                    push(value);
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn wiki_languages(query: &str) -> Vec<&'static str> {
+    let cyrillic = query.chars().any(|c| matches!(c as u32, 0x0400..=0x04ff));
+    if cyrillic {
+        vec!["ru", "en"]
+    } else {
+        vec!["en"]
+    }
 }
 
 async fn duckduckgo_images(query: &str) -> Vec<ImageCandidate> {
@@ -631,18 +661,25 @@ async fn open_graph_images(results: &[Value]) -> Vec<ImageCandidate> {
             .await
             .ok()?
             .ok()?;
-        let image = meta_image(&html, page)?;
-        Some(ImageCandidate {
-            url: image,
-            title: item["title"].as_str().unwrap_or_default().to_owned(),
-            page: Some(page.to_owned()),
-            hint_width: None,
-            hint_height: None,
-        })
+        let title = item["title"].as_str().unwrap_or_default().to_owned();
+        Some(
+            page_images(&html, page)
+                .into_iter()
+                .take(3)
+                .map(|image| ImageCandidate {
+                    url: image,
+                    title: title.clone(),
+                    page: Some(page.to_owned()),
+                    hint_width: None,
+                    hint_height: None,
+                })
+                .collect::<Vec<_>>(),
+        )
     });
     futures_util::future::join_all(fetches)
         .await
         .into_iter()
+        .flatten()
         .flatten()
         .collect()
 }
@@ -685,19 +722,107 @@ async fn searxng_images(base: &str, query: &str) -> Vec<ImageCandidate> {
 }
 
 async fn wikipedia_images(query: &str) -> Vec<ImageCandidate> {
-    let mut url =
-        reqwest::Url::parse("https://en.wikipedia.org/w/api.php").expect("static Wikipedia URL");
-    url.query_pairs_mut()
+    let mut out = Vec::new();
+    for lang in wiki_languages(query) {
+        let mut url = reqwest::Url::parse(&format!("https://{lang}.wikipedia.org/w/api.php"))
+            .expect("static Wikipedia URL");
+        url.query_pairs_mut()
+            .append_pair("action", "query")
+            .append_pair("format", "json")
+            .append_pair("generator", "search")
+            .append_pair("gsrsearch", query)
+            .append_pair("gsrlimit", "4")
+            .append_pair("prop", "pageimages|info")
+            .append_pair("inprop", "url")
+            .append_pair("piprop", "thumbnail")
+            .append_pair("pithumbsize", "1280");
+        let Ok((_, body)) = request(url.as_str()).await else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<Value>(&body) else {
+            continue;
+        };
+        let Some(pages) = value["query"]["pages"].as_object() else {
+            continue;
+        };
+        out.extend(pages.values().filter_map(|page| {
+            let image = page["thumbnail"]["source"].as_str()?;
+            Some(ImageCandidate {
+                url: image.to_owned(),
+                title: page["title"].as_str().unwrap_or_default().to_owned(),
+                page: page["fullurl"].as_str().map(str::to_owned),
+                hint_width: page["thumbnail"]["width"]
+                    .as_u64()
+                    .map(|value| value as u32),
+                hint_height: page["thumbnail"]["height"]
+                    .as_u64()
+                    .map(|value| value as u32),
+            })
+        }));
+        if out.len() < 3 {
+            out.extend(wiki_article_images(lang, query).await);
+        }
+        if out.len() >= 4 {
+            break;
+        }
+    }
+    out
+}
+
+async fn wiki_article_images(lang: &str, query: &str) -> Vec<ImageCandidate> {
+    let Ok(mut list_url) = reqwest::Url::parse(&format!("https://{lang}.wikipedia.org/w/api.php"))
+    else {
+        return Vec::new();
+    };
+    list_url
+        .query_pairs_mut()
         .append_pair("action", "query")
         .append_pair("format", "json")
         .append_pair("generator", "search")
         .append_pair("gsrsearch", query)
-        .append_pair("gsrlimit", "4")
-        .append_pair("prop", "pageimages|info")
-        .append_pair("inprop", "url")
-        .append_pair("piprop", "thumbnail")
-        .append_pair("pithumbsize", "1280");
-    let Ok((_, body)) = request(url.as_str()).await else {
+        .append_pair("gsrlimit", "3")
+        .append_pair("prop", "images")
+        .append_pair("imlimit", "12");
+    let Ok((_, body)) = request(list_url.as_str()).await else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&body) else {
+        return Vec::new();
+    };
+    let files: Vec<String> = value["query"]["pages"]
+        .as_object()
+        .map(|pages| {
+            pages
+                .values()
+                .filter_map(|page| page["images"].as_array())
+                .flatten()
+                .filter_map(|image| image["title"].as_str())
+                .filter(|title| {
+                    let lower = title.to_ascii_lowercase();
+                    [".jpg", ".jpeg", ".png", ".webp"]
+                        .iter()
+                        .any(|extension| lower.ends_with(extension))
+                })
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let Ok(mut info_url) = reqwest::Url::parse(&format!("https://{lang}.wikipedia.org/w/api.php"))
+    else {
+        return Vec::new();
+    };
+    info_url
+        .query_pairs_mut()
+        .append_pair("action", "query")
+        .append_pair("format", "json")
+        .append_pair("titles", &files.join("|"))
+        .append_pair("prop", "imageinfo")
+        .append_pair("iiprop", "url")
+        .append_pair("iiurlwidth", "1280");
+    let Ok((_, body)) = request(info_url.as_str()).await else {
         return Vec::new();
     };
     let Ok(value) = serde_json::from_str::<Value>(&body) else {
@@ -709,17 +834,18 @@ async fn wikipedia_images(query: &str) -> Vec<ImageCandidate> {
             pages
                 .values()
                 .filter_map(|page| {
-                    let image = page["thumbnail"]["source"].as_str()?;
+                    let info = &page["imageinfo"][0];
+                    let url = info["thumburl"].as_str().or_else(|| info["url"].as_str())?;
                     Some(ImageCandidate {
-                        url: image.to_owned(),
-                        title: page["title"].as_str().unwrap_or_default().to_owned(),
-                        page: page["fullurl"].as_str().map(str::to_owned),
-                        hint_width: page["thumbnail"]["width"]
-                            .as_u64()
-                            .map(|value| value as u32),
-                        hint_height: page["thumbnail"]["height"]
-                            .as_u64()
-                            .map(|value| value as u32),
+                        url: url.to_owned(),
+                        title: page["title"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .trim_start_matches("File:")
+                            .replace('_', " "),
+                        page: info["descriptionurl"].as_str().map(str::to_owned),
+                        hint_width: None,
+                        hint_height: None,
                     })
                 })
                 .collect()
@@ -822,16 +948,14 @@ async fn images_for(query: &str, searxng: Option<&str>, results: &[Value]) -> Ve
         Some(base) => searxng_images(base, query).await,
         None => duckduckgo_images(query).await,
     };
-    if candidates.len() < 2 {
-        candidates.extend(open_graph_images(results).await);
-    }
-    if candidates.len() < 3 {
-        candidates.extend(wikipedia_images(query).await);
-    }
-    if candidates.len() < 4 {
+    candidates.extend(wikipedia_images(query).await);
+    if candidates.len() < 6 {
         candidates.extend(commons_images(query).await);
     }
-    if candidates.len() < 2 {
+    if candidates.len() < 6 {
+        candidates.extend(open_graph_images(results).await);
+    }
+    if candidates.len() < 4 {
         candidates.extend(openverse_images(query).await);
     }
     let mut seen_urls = std::collections::HashSet::new();
@@ -840,12 +964,15 @@ async fn images_for(query: &str, searxng: Option<&str>, results: &[Value]) -> Ve
         if !seen_urls.insert(candidate.url.clone()) {
             return false;
         }
-        let domain = domain_of(candidate.page.as_deref().unwrap_or(&candidate.url));
-        let count = per_domain.entry(domain).or_insert(0);
+        let source = candidate
+            .page
+            .clone()
+            .unwrap_or_else(|| domain_of(&candidate.url));
+        let count = per_domain.entry(source).or_insert(0);
         *count += 1;
         *count <= 2
     });
-    let loaded = futures_util::future::join_all(candidates.iter().take(10).map(load_image)).await;
+    let loaded = futures_util::future::join_all(candidates.iter().take(20).map(load_image)).await;
     loaded.into_iter().flatten().take(MAX_IMAGES).collect()
 }
 
@@ -1014,6 +1141,23 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    #[ignore = "network"]
+    async fn live_russian_image_search_returns_photos() {
+        for query in ["фото хосты район сочи", "Moscow weather"] {
+            let value = search(query, None, true).await.expect("search works");
+            let images = value["images"].as_array().expect("images array");
+            println!("{query}: {} images", images.len());
+            assert!(!images.is_empty(), "expected an image for {query}");
+            for image in images {
+                assert!(image["width"].as_u64().unwrap_or_default() >= 240);
+                assert!(image["dataUrl"]
+                    .as_str()
+                    .is_some_and(|url| url.starts_with("data:image/")));
+            }
+        }
+    }
+
     #[test]
     fn rejects_small_or_extreme_banners() {
         assert!(usable_size(1200, 800));
@@ -1021,6 +1165,28 @@ mod tests {
         assert!(!usable_size(2000, 200), "banners are too wide");
         assert!(!usable_size(200, 2000), "columns are too tall");
         assert!(!usable_size(0, 0));
+    }
+
+    #[test]
+    fn page_images_collects_meta_and_content_images() {
+        let html = r#"<html><head><meta property="og:image" content="/hero.jpg"></head>
+            <body>
+              <img src="/photos/one.jpg">
+              <img data-src="https://cdn.example.com/photos/two.webp">
+              <img src="/logo.png">
+              <img src="data:image/png;base64,AAAA">
+            </body></html>"#;
+        let images = page_images(html, "https://example.com/post");
+        assert!(images[0].ends_with("hero.jpg"));
+        assert!(images.contains(&"https://cdn.example.com/photos/two.webp".to_owned()));
+        assert!(!images.iter().any(|url| url.contains("logo")));
+        assert!(!images.iter().any(|url| url.starts_with("data:")));
+    }
+
+    #[test]
+    fn russian_queries_use_russian_wikipedia() {
+        assert_eq!(wiki_languages("фото хосты район сочи"), vec!["ru", "en"]);
+        assert_eq!(wiki_languages("SpaceX Starship"), vec!["en"]);
     }
 
     fn png_bytes(width: u32, height: u32) -> Vec<u8> {

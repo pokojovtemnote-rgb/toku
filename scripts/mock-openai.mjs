@@ -101,7 +101,7 @@ const server = createServer(async (req, res) => {
           },
         };
       } else if (scenario.includes("QA:web") && toolMessages.length === 0) {
-        call = { name: "web_search", arguments: { query: "Moscow weather" } };
+        call = { name: "web_search", arguments: { query: "фото хосты район сочи" } };
       } else if (scenario.includes("QA:mcp") && toolMessages.length === 0) {
         const name = tools.find((tool) => tool.startsWith("mcp_"));
         if (name) {

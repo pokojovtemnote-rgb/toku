@@ -32,6 +32,8 @@ import {
   type ProviderSaveReq,
   type ProviderTestReq,
   type ProviderTestResult,
+  type SkillSaveRequest,
+  type SkillView,
 } from "./contracts";
 
 const SETTINGS_KEY = "toku.settings.v1";
@@ -123,6 +125,12 @@ export const ipc = {
   mcpList: () => (isTauri() ? invoke<McpServer[]>("mcp_list") : Promise.resolve([])),
   mcpSave: (request: McpSaveRequest) => invoke("mcp_save", { request }),
   mcpDelete: (id: string) => invoke("mcp_delete", { id }),
+  skillsList: () => (isTauri() ? invoke<SkillView[]>("skills_list") : Promise.resolve([])),
+  skillsSave: (request: SkillSaveRequest) => invoke<SkillView>("skills_save", { req: request }),
+  skillsDelete: (id: string) => invoke("skills_delete", { id }),
+  skillsSetEnabled: (id: string, enabled: boolean) =>
+    invoke("skills_set_enabled", { id, enabled }),
+  skillsImport: (path: string) => invoke<SkillView>("skills_import", { path }),
   searchSettingsGet: () =>
     isTauri() ? invoke<string | null>("web_search_settings_get") : Promise.resolve(null),
   searchSettingsSet: (searxngUrl: string | null) =>

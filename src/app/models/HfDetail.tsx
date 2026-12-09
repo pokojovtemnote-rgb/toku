@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertCircle, Pause, X } from "lucide-react";
 import { Select } from "@/components/Select";
-import { useT } from "@/i18n";
+import { useT, getActiveLocale } from "@/i18n";
 import { localizeBackendNote } from "@/i18n/backend";
 import type { ModelsKey } from "@/i18n/models";
 import { ipc, toAppError } from "@/ipc/client";
@@ -39,6 +39,43 @@ const STATUS_KEY: Record<FitStatus, ModelsKey> = {
   moe_offload: "models.fit.moeOffload",
   partial_ram: "models.fit.partialRam",
   too_large: "models.fit.tooLarge",
+};
+
+/** A quant token such as Q4_K_M, IQ4_XS or BF16, optionally UD-prefixed. */
+const QUANT_TOKEN =
+  /^(?:BF16|F16|F32|FP16|FP32|IQ\d[A-Z0-9_]*|Q\d[A-Z0-9_]*)$/i;
+
+/**
+ * Derives a compact quantization tag from any GGUF label or filename, so long
+ * names such as "Huihui-Qwen4-27B-abliterated-UD-Q4_K_M.gguf" still reveal the
+ * quant. Keeps the "UD-" prefix when present.
+ */
+export function quantTag(label: string): string {
+  const stem = (label.split("/").pop() ?? label)
+    .replace(/\.gguf$/i, "")
+    .replace(/-\d{5}-of-\d{5}$/i, "");
+  const tokens = stem.split(/[-.\s]+/).filter(Boolean);
+  for (let index = tokens.length - 1; index >= 0; index -= 1) {
+    const token = tokens[index];
+    if (!token || !QUANT_TOKEN.test(token)) continue;
+    const tag = token.toUpperCase();
+    return tokens[index - 1]?.toUpperCase() === "UD" ? `UD-${tag}` : tag;
+  }
+  return tokens.at(-1)?.toUpperCase() ?? label;
+}
+
+/** GiB with one decimal in the active locale, matching format.ts helpers. */
+function freeRamGiB(bytes: number): string {
+  return new Intl.NumberFormat(getActiveLocale(), {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  }).format(bytes / 1024 ** 3);
+}
+
+/** The backend now sends these fields; contracts.ts stays untouched. */
+type AssessmentWithRam = RepoAssessment & {
+  ramAvailableBytes?: number;
+  ramFreeShort?: boolean;
 };
 
 interface HfDetailProps {
@@ -118,6 +155,7 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
           (quant) => quant.sizeBytes === active.sizeBytes,
         ) ?? null)
       : null;
+  const ram = assessment as AssessmentWithRam | null;
 
   const projectors = useMemo(() => {
     if (assessment && assessment.mmprojs.length > 0) {
@@ -246,6 +284,9 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
                     (item) => item.sizeBytes === group.sizeBytes,
                   ) ?? null;
                 const selected = group.key === activeKey;
+                const tag = quantTag(quant?.label ?? group.quantization);
+                const filename =
+                  group.files[0]?.filename ?? group.quantization;
                 return (
                   <button
                     key={group.key}
@@ -255,7 +296,7 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
                     data-recommended={quant?.recommended ? "true" : "false"}
                     onClick={() => setActiveKey(group.key)}
                     className={cn(
-                      "flex h-8 w-full items-center gap-2 rounded px-2 text-left transition-colors",
+                      "flex min-h-8 w-full items-center gap-2 rounded px-2 py-1 text-left transition-colors",
                       selected ? "bg-surface-3" : "hover:bg-surface-2",
                     )}
                   >
@@ -265,8 +306,16 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
                         selected ? "bg-accent" : "bg-transparent",
                       )}
                     />
-                    <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-ink">
-                      {quant?.label ?? group.quantization}
+                    <span className="min-w-0 flex-1" title={filename}>
+                      <span
+                        data-quant-tag
+                        className="block whitespace-nowrap font-mono text-[11.5px] leading-tight text-ink"
+                      >
+                        {tag}
+                      </span>
+                      <span className="block truncate text-[10px] leading-tight text-ink-3">
+                        {filename}
+                      </span>
                     </span>
                     {quant?.status === "too_large" ? (
                       <span className="shrink-0 text-[9.5px] text-[#DC2626]">
@@ -325,6 +374,16 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
                     {t(STATUS_KEY[estimate.status])}
                   </span>
                 </div>
+                {ram?.ramFreeShort ? (
+                  <div
+                    data-free-ram-hint
+                    className="mt-1 text-[10px] leading-snug text-[#FBBF24]"
+                  >
+                    {t("models.freeRamHint", {
+                      free: freeRamGiB(ram.ramAvailableBytes ?? 0),
+                    })}
+                  </div>
+                ) : null}
                 {estimate.qualityReduced ? (
                   <div className="mt-1 text-[10px] leading-snug text-[#FBBF24]">
                     {t("models.reducedQuality")}
@@ -404,7 +463,7 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
           {downloading
             ? t("models.downloading")
             : active
-              ? `${paused ? t("models.resume") : t("models.download")} ${estimate?.label ?? active.quantization} · ${formatBytes(active.sizeBytes)}`
+              ? `${paused ? t("models.resume") : t("models.download")} ${quantTag(estimate?.label ?? active.quantization)} · ${formatBytes(active.sizeBytes)}`
               : t("models.selectQuant")}
         </button>
         <div className="mt-2 text-center text-[10px] text-ink-3">

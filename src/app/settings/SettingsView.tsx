@@ -24,6 +24,7 @@ import {
 } from "./SettingsCard";
 import { SettingsNav } from "./SettingsNav";
 import type { SettingsSection } from "./SettingsNav";
+import { SkillsSettings } from "./SkillsSettings";
 
 const CONTEXT_OPTIONS: Array<number | null> = [null, 4096, 8192, 16384, 32768, 65536];
 
@@ -53,6 +54,7 @@ const SECTION_TITLE: Record<SettingsSection, TKey> = {
   agent: "settings.nav.agent",
   search: "settings.nav.search",
   mcp: "settings.nav.mcp",
+  skills: "settings.nav.skills",
   about: "settings.nav.about",
 };
 
@@ -596,6 +598,8 @@ export function SettingsView() {
                   </div>
                 </SettingsCard>
               ) : null}
+
+              {section === "skills" ? <SkillsSettings /> : null}
 
               {section === "about" ? (
                 <SettingsCard>

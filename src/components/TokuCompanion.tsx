@@ -160,14 +160,17 @@ export function TokuCompanion({
       onHoverStart={() => setHovered(true)}
       onHoverEnd={() => setHovered(false)}
       whileTap={animated ? { scale: 0.94 } : undefined}
-      className={cn("relative shrink-0", className)}
+      className={cn(
+        "relative flex shrink-0 items-center justify-center",
+        className,
+      )}
       style={{ width: size, height: size }}
     >
       <motion.svg
         viewBox="0 0 100 100"
         width={size}
         height={size}
-        className="overflow-visible"
+        className="block overflow-visible"
         role="img"
         aria-hidden
         animate={
@@ -268,11 +271,28 @@ export function TokuCompanion({
 
           {visual === "thinking" ? <ThinkingDots /> : null}
           {visual === "streaming" ? <Sparkle /> : null}
-          {visual === "idle" || visual === "tools" ? (
-            <circle cx={84} cy={30} r={4.2} fill={ACCENT} />
-          ) : null}
         </motion.g>
       </motion.svg>
+
+      {/*
+        The accent dot lives outside the SVG so it can never bias the
+        mascot's centering: the body above stays centered in the box, and
+        the dot is painted absolutely at its original (84, 30) spot.
+      */}
+      {visual === "idle" || visual === "tools" ? (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute rounded-full"
+          style={{
+            left: "84%",
+            top: "30%",
+            width: "8.4%",
+            height: "8.4%",
+            transform: "translate(-50%, -50%)",
+            backgroundColor: ACCENT,
+          }}
+        />
+      ) : null}
     </motion.button>
   );
 }

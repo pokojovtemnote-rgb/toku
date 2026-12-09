@@ -99,6 +99,12 @@ pub struct RepoAssessment {
     pub recommended_mmproj_id: Option<String>,
     pub mmprojs: Vec<MmprojEstimate>,
     pub note: Option<String>,
+    /// RAM that was free on the machine when the assessment was made.
+    pub ram_available_bytes: u64,
+    /// True when the recommended quant fits the hardware, but the RAM that is
+    /// free right now is below what launching it will touch. The verdict stays
+    /// green/amber; the UI shows a compact “close other apps” hint.
+    pub ram_free_short: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -572,6 +578,28 @@ pub(crate) fn assess_repo(
         quant.quant_id.clone()
     });
 
+    let ram_available_bytes = hardware.ram_available_bytes;
+    // A quant that fits the hardware can still be awkward to launch while other
+    // apps hold most of the RAM. Keep the verdict green/amber (never TooLarge
+    // just because memory is busy right now) and expose a compact warning so
+    // the UI can ask the user to close something first.
+    let ram_free_short = ram_available_bytes > 0
+        && chosen.is_some_and(|index| {
+            let quant = &quants[index];
+            if quant.status == FitStatus::TooLarge {
+                return false;
+            }
+            let required = if quant.status == FitStatus::FitsVram {
+                quant.required_ram_bytes
+            } else {
+                // A hybrid load memory-maps the whole GGUF; the offloaded share
+                // and the KV cache live in RAM, so use the file footprint as the
+                // honest ask instead of only the non-VRAM slice.
+                quant.size_bytes.max(quant.required_ram_bytes)
+            };
+            required > ram_available_bytes
+        });
+
     RepoAssessment {
         repo: repo.into(),
         recommended_quant_id,
@@ -579,6 +607,8 @@ pub(crate) fn assess_repo(
         recommended_mmproj_id,
         mmprojs,
         note: Some("Оценка по размеру файла, точный план — после скачивания.".into()),
+        ram_available_bytes,
+        ram_free_short,
     }
 }
 
@@ -1281,5 +1311,51 @@ mod tests {
                 Some("nested/tiny-mmproj-F16.gguf")
             );
         }
+    }
+
+    #[test]
+    fn busy_ram_warns_without_flagging_a_hardware_fitting_quant() {
+        // 8 GiB VRAM / 32 GiB total RAM / only 5 GiB free right now.
+        let mut hardware = test_hardware(8, 32, false);
+        hardware.ram_available_bytes = 5 * GIB;
+
+        let fitting = files_from_raw(
+            r#"[
+                {"rfilename":"Huihui-Qwen4-27B-abliterated-UD-Q4_K_M.gguf","size":10000000000}
+            ]"#,
+        );
+        let report = assess_repo(
+            "huihui-ai/Huihui-Qwen4-27B-abliterated-GGUF",
+            &[],
+            &fitting,
+            &hardware,
+            &Settings::default(),
+            None,
+        );
+        let quant = &report.quants[0];
+        assert_ne!(quant.status, FitStatus::TooLarge);
+        assert!(
+            matches!(quant.status, FitStatus::MoeOffload | FitStatus::PartialRam),
+            "{:?}",
+            quant.status
+        );
+        assert_eq!(report.ram_available_bytes, 5 * GIB);
+        assert!(report.ram_free_short);
+
+        let oversized = files_from_raw(
+            r#"[
+                {"rfilename":"Huihui-Qwen4-27B-BF16.gguf","size":40000000000}
+            ]"#,
+        );
+        let report = assess_repo(
+            "huihui-ai/Huihui-Qwen4-27B-abliterated-GGUF",
+            &[],
+            &oversized,
+            &hardware,
+            &Settings::default(),
+            None,
+        );
+        assert_eq!(report.quants[0].status, FitStatus::TooLarge);
+        assert!(!report.ram_free_short);
     }
 }

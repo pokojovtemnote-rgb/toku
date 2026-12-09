@@ -14,7 +14,7 @@ mod tools;
 pub(crate) use models::not_found;
 
 const SETTINGS_KEY: &str = "app";
-const CURRENT_SCHEMA_VERSION: i64 = 5;
+const CURRENT_SCHEMA_VERSION: i64 = 6;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -88,6 +88,16 @@ impl Db {
         }
         if version < 5 {
             tx.execute_batch(include_str!("../../migrations/0004_phase6.sql"))?;
+        }
+        if version < 6 {
+            let mut statement = tx.prepare("PRAGMA table_info(messages)")?;
+            let columns = statement
+                .query_map([], |row| row.get::<_, String>(1))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            drop(statement);
+            if !columns.iter().any(|name| name == "tool_steps") {
+                tx.execute_batch(include_str!("../../migrations/0005_tool_steps.sql"))?;
+            }
         }
         if version < CURRENT_SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
@@ -219,6 +229,23 @@ fn json_column<T: serde::de::DeserializeOwned>(
             Box::new(error),
         )
     })
+}
+
+pub(crate) fn json_column_opt(
+    row: &rusqlite::Row<'_>,
+    index: usize,
+) -> rusqlite::Result<Option<serde_json::Value>> {
+    let raw: Option<String> = row.get(index)?;
+    raw.map(|raw| {
+        serde_json::from_str(&raw).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                index,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })
+    })
+    .transpose()
 }
 
 #[cfg(test)]

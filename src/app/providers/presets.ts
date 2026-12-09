@@ -15,7 +15,7 @@ import {
   XAI,
   Zhipu,
 } from "@lobehub/icons";
-import { Plug } from "lucide-react";
+import { Plug, SquareCode } from "lucide-react";
 import type { ProviderProtocol } from "@/ipc/contracts";
 import type { SettingsKey } from "@/i18n/settings";
 
@@ -65,6 +65,13 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     baseUrl: "https://openrouter.ai/api/v1",
     protocol: "openai",
     icon: OpenRouter,
+  },
+  {
+    id: "opencode-go",
+    name: "OpenCode Go",
+    baseUrl: "https://opencode.ai/zen/go/v1",
+    protocol: "openai",
+    icon: SquareCode,
   },
   {
     id: "groq",

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { open } from "@tauri-apps/plugin-dialog";
-import { ArrowRight, FolderOpen, Loader2 } from "lucide-react";
+import { ArrowRight, Check, FolderOpen, Loader2 } from "lucide-react";
 import { CompanionSlot } from "@/components/CompanionSlot";
 import { ipc, isTauri, toAppError } from "@/ipc/client";
 import type {
@@ -33,6 +33,25 @@ function engineLabel(spec: EngineSpecView): string {
   return spec.backend.toUpperCase();
 }
 
+const QUANT_TOKEN = /^(?:BF16|F16|F32|Q\d|IQ\d)/i;
+
+/**
+ * Extracts the quantization tag from a recommended group id
+ * (e.g. `gemma-3-4b-it-UD-Q4_K_M` → `UD-Q4_K_M`).
+ */
+function quantTag(quantId: string | null): string | null {
+  if (!quantId) return null;
+  const base = (quantId.split("/").pop() ?? quantId).replace(/\.gguf$/i, "");
+  const parts = base.split(/[-. ]/).filter(Boolean);
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const part = parts[index];
+    if (!part || !QUANT_TOKEN.test(part)) continue;
+    const tag = part.toUpperCase();
+    return parts[index - 1]?.toUpperCase() === "UD" ? `UD-${tag}` : tag;
+  }
+  return null;
+}
+
 export function Onboarding() {
   const settings = useUi((state) => state.settings);
   const setSettings = useUi((state) => state.setSettings);
@@ -60,6 +79,10 @@ export function Onboarding() {
   const [installing, setInstalling] = useState(false);
   const [hardwareError, setHardwareError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<{
+    repo: string;
+    message: string;
+  } | null>(null);
   const t = useT();
 
   useEffect(() => {
@@ -155,13 +178,14 @@ export function Onboarding() {
   const downloadRecommended = async (item: RecommendedModel) => {
     if (modelDownload) return;
     setError(null);
+    setDownloadError((current) => (current?.repo === item.repo ? null : current));
     const installed = models.find((model) => model.sourceRepo === item.repo);
     if (installed) {
       setSelectedModel(installed.id);
       return;
     }
     if (!item.quantId) {
-      setError(t("onboarding.noQuant"));
+      setDownloadError({ repo: item.repo, message: t("onboarding.noQuant") });
       return;
     }
 
@@ -195,7 +219,9 @@ export function Onboarding() {
         setDownloadPaused(false);
         setModelDownload(null);
         setDownloadRequest(null);
-        if (failure.code !== "download_cancelled") setError(failure.message);
+        if (failure.code !== "download_cancelled") {
+          setDownloadError({ repo: item.repo, message: failure.message });
+        }
       }
     }
   };
@@ -250,9 +276,9 @@ export function Onboarding() {
 
       <div className="flex min-h-0 flex-1 items-center justify-center px-6">
         <div className="w-full max-w-[560px]">
-          <div className="flex justify-center">
+          <div className="flex h-[108px] items-center justify-center">
             <CompanionSlot
-              size={64}
+              size={108}
               state={
                 step === 0 && !hardware
                   ? "thinking"
@@ -404,58 +430,120 @@ export function Onboarding() {
                 <div className="mt-4 grid grid-cols-2 gap-1.5">
                   {recommended.slice(0, 2).map((item) => {
                     const installed = models.find((model) => model.sourceRepo === item.repo);
-                    const active = installed?.id === selectedModelId;
                     const progress = modelDownload?.repo === item.repo ? modelDownload : null;
+                    const downloading =
+                      !installed &&
+                      (modelDownload?.repo === item.repo ||
+                        (!modelDownload && downloadRequest?.repo === item.repo));
                     const percent = progress ? Math.min(100, Math.max(0, progress.percent)) : 0;
+                    const failure = downloadError?.repo === item.repo ? downloadError : null;
+                    const active =
+                      (installed !== undefined && installed.id === selectedModelId) || downloading;
+                    const busy = modelDownload !== null || downloadRequest !== null;
+                    const tooLarge = item.status === "too_large";
+                    const tag = quantTag(item.quantId);
                     return (
-                      <button
+                      <div
                         key={item.repo}
-                        type="button"
                         data-onboarding-model={item.repo}
-                        disabled={modelDownload !== null}
-                        onClick={() => downloadRecommended(item)}
                         className={cn(
-                          "flex min-w-0 items-start gap-2 rounded-md border bg-surface-1 p-2.5 text-left transition-colors hover:bg-surface-2",
+                          "flex min-w-0 flex-col rounded-md border bg-surface-1 p-2.5 transition-colors",
                           active ? "border-accent-hover" : "border-line",
                         )}
                       >
-                        <ModelBrandIcon name={item.repo} size={18} />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[11.5px] text-ink">
-                            {item.name}
-                          </span>
-                          {item.quantId ? (
-                            <span className="mt-0.5 block truncate font-mono text-[9.5px] text-ink-3">
-                              {item.quantId.split("/")[0]}
+                        <div className="flex min-w-0 items-center gap-2">
+                          <ModelBrandIcon name={item.repo} size={18} />
+                          <span className="truncate text-[11.5px] text-ink">{item.name}</span>
+                        </div>
+                        <div className="mt-1 flex min-w-0 items-center gap-1.5">
+                          {tag ? (
+                            <span className="shrink-0 rounded bg-surface-3 px-1 py-px font-mono text-[9.5px] text-ink-2">
+                              {tag}
                             </span>
                           ) : null}
-                          <span className="mt-0.5 block text-[10px] leading-[1.3] text-ink-3">
-                            {installed ? t("onboarding.installedModel") : `${formatBytes(item.sizeBytes)} · ${t(STATUS_LABEL[item.status])}`}
+                          <span className="truncate font-mono text-[10px] tabular-nums text-ink-3">
+                            {formatBytes(item.sizeBytes)}
                           </span>
-                          {progress ? (
-                            <span
-                              data-onboarding-progress
-                              role="progressbar"
-                              aria-label={t("onboarding.downloading", { name: item.name })}
-                              aria-valuenow={Math.round(percent)}
-                              className="mt-1.5 block text-[10px] text-ink-2"
-                            >
-                              {Math.round(percent)}%
-                              <span className="mt-0.5 block h-[2px] overflow-hidden bg-surface-3">
-                                <span
-                                  className="block h-full origin-left bg-accent-hover transition-transform duration-150 ease-linear"
+                        </div>
+                        <div
+                          className={cn(
+                            "mt-0.5 truncate text-[10px] leading-[1.3]",
+                            tooLarge ? "text-[#DC2626]" : "text-ink-3",
+                          )}
+                        >
+                          {t(STATUS_LABEL[item.status])}
+                        </div>
+
+                        <div className="mt-auto pt-2">
+                          {installed ? (
+                            <span className="inline-flex items-center gap-1 rounded bg-[#DCFCE7] px-1.5 py-0.5 text-[10px] font-medium text-[#15803D]">
+                              <Check size={10} strokeWidth={3} />
+                              {t("onboarding.downloaded")}
+                            </span>
+                          ) : downloading ? (
+                            <div data-onboarding-progress>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-mono text-[10px] tabular-nums text-ink-2">
+                                  {Math.round(percent)}%
+                                </span>
+                                <button
+                                  type="button"
+                                  data-onboarding-cancel
+                                  onClick={() => void cancelDownload()}
+                                  className="h-6 shrink-0 rounded border border-line px-1.5 text-[10px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink"
+                                >
+                                  {t("common.cancel")}
+                                </button>
+                              </div>
+                              <div
+                                role="progressbar"
+                                aria-label={t("onboarding.downloading", { name: item.name })}
+                                aria-valuenow={Math.round(percent)}
+                                className="mt-1 h-[2px] overflow-hidden bg-surface-3"
+                              >
+                                <div
+                                  className="h-full origin-left bg-accent transition-transform duration-150 ease-linear"
                                   style={{ transform: `scaleX(${percent / 100})` }}
                                 />
+                              </div>
+                            </div>
+                          ) : failure ? (
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className="min-w-0 truncate text-[10px] text-[#DC2626]"
+                                title={failure.message}
+                              >
+                                {t("onboarding.downloadFailed")}
                               </span>
-                            </span>
-                          ) : null}
-                        </span>
-                      </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void downloadRecommended(item)}
+                                className="h-6 shrink-0 rounded border border-line px-1.5 text-[10px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink disabled:cursor-default disabled:opacity-50"
+                              >
+                                {t("common.retry")}
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void downloadRecommended(item)}
+                              className="h-6 w-full rounded border border-line px-1.5 text-[10.5px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink disabled:cursor-default disabled:opacity-50"
+                            >
+                              {t("onboarding.download")}
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
 
-                {modelDownload ? (
+                {modelDownload &&
+                !recommended
+                  .slice(0, 2)
+                  .some((item) => item.repo === modelDownload.repo) ? (
                   <div className="mt-3 flex items-center justify-between gap-3 rounded border border-line bg-surface-1 px-3 py-2">
                     <span className="min-w-0 truncate text-[11px] text-ink-2">
                       {t("onboarding.downloading", {

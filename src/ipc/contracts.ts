@@ -417,6 +417,27 @@ export interface ChatStreamReq {
   temperature?: number | null;
   maxTokens?: number | null;
   tools?: Record<ToolId, boolean>;
+  /** Enabled skill ids selected for this chat. */
+  skills?: string[];
+}
+
+export type SkillSource = "global" | "project";
+
+export interface SkillView {
+  id: string;
+  name: string;
+  description: string;
+  source: SkillSource;
+  enabled: boolean;
+  instructions: string;
+  tokens: number;
+}
+
+export interface SkillSaveRequest {
+  id?: string | null;
+  name: string;
+  description: string;
+  instructions: string;
 }
 
 export type ToolId = "web" | "files" | "terminal" | "mcp";
@@ -477,6 +498,7 @@ export interface ChatMessage {
   promptTokens: number | null;
   completionTokens: number | null;
   attachments: ChatAttachment[];
+  toolSteps?: unknown[];
   createdAtMs: number;
 }
 

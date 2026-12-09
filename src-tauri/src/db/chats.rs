@@ -41,6 +41,7 @@ fn row_message(row: &Row<'_>) -> rusqlite::Result<ChatMessage> {
         completion_tokens: row.get(10)?,
         attachments: super::json_column(row, 11)?,
         created_at_ms: row.get(12)?,
+        tool_steps: super::json_column_opt(row, 13)?,
     })
 }
 
@@ -81,7 +82,7 @@ impl Db {
         let summary = summary(&connection, id)?;
         let mut query = connection.prepare(
             "SELECT id, conversation_id, role, content, reasoning, model_label, provider_id, ttft_ms,
-             tok_per_sec, prompt_tokens, completion_tokens, attachments, created_at_ms
+             tok_per_sec, prompt_tokens, completion_tokens, attachments, created_at_ms, tool_steps
              FROM messages WHERE conversation_id = ?1 ORDER BY created_at_ms, rowid",
         )?;
         let messages = query
@@ -183,6 +184,7 @@ impl Db {
             prompt_tokens: None,
             completion_tokens: None,
             attachments: Vec::new(),
+            tool_steps: None,
             created_at_ms: now,
         };
         tx.execute(
@@ -280,7 +282,7 @@ impl Db {
         let tx = connection.transaction()?;
         if tx.execute(
             "UPDATE messages SET content=?2, reasoning=?3, model_label=?4, provider_id=?5,
-             ttft_ms=?6, tok_per_sec=?7, prompt_tokens=?8, completion_tokens=?9 WHERE id=?1",
+             ttft_ms=?6, tok_per_sec=?7, prompt_tokens=?8, completion_tokens=?9, tool_steps=?10 WHERE id=?1",
             params![
                 message.id,
                 message.content,
@@ -290,7 +292,8 @@ impl Db {
                 message.ttft_ms,
                 message.tok_per_sec,
                 message.prompt_tokens,
-                message.completion_tokens
+                message.completion_tokens,
+                message.tool_steps
             ],
         )? == 0
         {

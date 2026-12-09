@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowUp,
@@ -8,11 +8,14 @@ import {
   Globe2,
   ImagePlus,
   Plug,
+  Search,
+  Sparkles,
   Square,
   SquareTerminal,
   X,
 } from "lucide-react";
-import type { ChatAttachment } from "@/ipc/contracts";
+import type { ChatAttachment, SkillView } from "@/ipc/contracts";
+import { ipc, toAppError } from "@/ipc/client";
 import { tr, useT } from "@/i18n";
 import type { ChatKey } from "@/i18n/chat";
 import { cn } from "@/lib/cn";
@@ -97,8 +100,17 @@ export function Composer() {
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [hintVisible, setHintVisible] = useState(false);
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  const [skillQuery, setSkillQuery] = useState("");
+  const [availableSkills, setAvailableSkills] = useState<SkillView[]>([]);
+  const [skillsLoading, setSkillsLoading] = useState(false);
+  const [skillsError, setSkillsError] = useState<string | null>(null);
   const tools = useUi((s) => s.tools);
   const toggleTool = useUi((s) => s.toggleTool);
+  const skillsByChat = useUi((s) => s.skillsByChat);
+  const setChatSkills = useUi((s) => s.setChatSkills);
+  const activeChatId = useUi((s) => s.activeChatId);
+  const ctxLimit = useUi((s) => s.settings.ctxLimit);
   const workspaceRoot = useUi((s) => s.workspaceRoot);
   const chooseWorkspace = useUi((s) => s.chooseWorkspace);
   const workspaceBusy = useUi((s) => s.workspaceBusy);
@@ -111,6 +123,8 @@ export function Composer() {
   const hintAt = useUi((s) => s.modelHintAt);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const skillsRef = useRef<HTMLDivElement>(null);
+  const activeSkills = skillsByChat[activeChatId ?? ""] ?? [];
   const supportsVision = activeTarget?.supportsVision ?? false;
   const images = attachments.filter((item) => item.kind === "image");
   const visionBlocked = images.length > 0 && !supportsVision;
@@ -148,6 +162,83 @@ export function Composer() {
     node.style.height = "0px";
     node.style.height = `${Math.min(node.scrollHeight, 180)}px`;
   }, [draft]);
+
+  useEffect(() => {
+    if (streaming) setSkillsOpen(false);
+  }, [streaming]);
+
+  useEffect(() => {
+    if (!skillsOpen) return;
+    let alive = true;
+    setSkillsLoading(true);
+    ipc
+      .skillsList()
+      .then((list) => {
+        if (!alive) return;
+        setAvailableSkills(list.filter((skill) => skill.enabled));
+        setSkillsError(null);
+      })
+      .catch((cause) => {
+        if (alive) setSkillsError(toAppError(cause).message);
+      })
+      .finally(() => {
+        if (alive) setSkillsLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [skillsOpen]);
+
+  useEffect(() => {
+    if (!skillsOpen) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!skillsRef.current?.contains(event.target as Node)) {
+        setSkillsOpen(false);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSkillsOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [skillsOpen]);
+
+  useEffect(() => {
+    if (!skillsOpen) setSkillQuery("");
+  }, [skillsOpen]);
+
+  const filteredSkills = useMemo(() => {
+    const query = skillQuery.trim().toLowerCase();
+    if (!query) return availableSkills;
+    return availableSkills.filter(
+      (skill) =>
+        skill.name.toLowerCase().includes(query) ||
+        skill.description.toLowerCase().includes(query),
+    );
+  }, [availableSkills, skillQuery]);
+
+  const activeSkillTokens = useMemo(
+    () =>
+      availableSkills
+        .filter((skill) => activeSkills.includes(skill.id))
+        .reduce((total, skill) => total + skill.tokens, 0),
+    [activeSkills, availableSkills],
+  );
+  const contextWindow = ctxLimit ?? 4096;
+  const contextPercent =
+    contextWindow > 0 ? Math.round((activeSkillTokens / contextWindow) * 100) : 0;
+
+  const toggleSkill = (id: string) => {
+    setChatSkills(
+      activeSkills.includes(id)
+        ? activeSkills.filter((skillId) => skillId !== id)
+        : [...activeSkills, id],
+    );
+  };
 
   const addFiles = async (files: File[]) => {
     const candidates = files.filter((file) => isImage(file) || isTextFile(file));
@@ -226,7 +317,89 @@ export function Composer() {
   };
 
   return (
-    <div className="w-full">
+    <div ref={skillsRef} className="relative w-full">
+      {skillsOpen ? (
+        <div
+          data-skills-popover
+          className="absolute bottom-full left-0 z-30 mb-2 w-[292px] overflow-hidden rounded-lg border border-line bg-surface-1 shadow-[0_16px_40px_rgba(0,0,0,0.45)]"
+        >
+          <div className="border-b border-line px-2.5 py-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11.5px] font-medium text-ink">
+                {t("chat.skillsTitle")}
+              </span>
+              <span className="font-mono text-[10px] text-ink-3">
+                {activeSkills.length}
+              </span>
+            </div>
+            <div className="relative mt-1.5">
+              <Search
+                size={11}
+                strokeWidth={1.8}
+                className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-ink-3"
+              />
+              <input
+                autoFocus
+                value={skillQuery}
+                spellCheck={false}
+                onChange={(event) => setSkillQuery(event.target.value)}
+                placeholder={t("chat.skillsSearch")}
+                aria-label={t("chat.skillsSearch")}
+                className="h-7 w-full rounded-md border border-line bg-surface-2 pl-7 pr-2 text-[11px] text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none focus-visible:ring-1 focus-visible:ring-accent/35"
+              />
+            </div>
+          </div>
+          <div className="max-h-[220px] overflow-y-auto p-1">
+            {skillsLoading ? (
+              <div className="px-2 py-2 text-[10.5px] text-ink-3">
+                {t("chat.skillsLoading")}
+              </div>
+            ) : skillsError ? (
+              <div className="px-2 py-2 text-[10.5px] text-[#F87171]">
+                {skillsError}
+              </div>
+            ) : filteredSkills.length === 0 ? (
+              <div className="px-2 py-2 text-[10.5px] leading-relaxed text-ink-3">
+                {t("chat.skillsEmpty")}
+              </div>
+            ) : (
+              filteredSkills.map((skill) => (
+                <label
+                  key={skill.id}
+                  className="flex cursor-pointer items-start gap-2 rounded px-1.5 py-1.5 transition-colors hover:bg-surface-3"
+                >
+                  <input
+                    type="checkbox"
+                    checked={activeSkills.includes(skill.id)}
+                    onChange={() => toggleSkill(skill.id)}
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[#8B5CF6]"
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[11.5px] text-ink">
+                      {skill.name}
+                    </span>
+                    <span className="mt-0.5 block text-[10.5px] leading-snug text-ink-3">
+                      {skill.description}
+                    </span>
+                  </span>
+                  <span className="shrink-0 font-mono text-[9.5px] text-ink-3">
+                    {skill.tokens}
+                  </span>
+                </label>
+              ))
+            )}
+          </div>
+          {contextPercent > 25 ? (
+            <div className="border-t border-line bg-[#F59E0B]/10 px-2.5 py-1.5 text-[10.5px] leading-snug text-[#FBBF24]">
+              {t("chat.skillsContextWarning", { n: contextPercent })}
+            </div>
+          ) : null}
+          <div className="border-t border-line px-2.5 py-1.5 text-[10px] text-ink-3">
+            {t("chat.skillsScope")}
+          </div>
+        </div>
+      ) : null}
+
       <div className="rounded-lg border border-line bg-surface-2 transition-[border-color,box-shadow] duration-150 focus-within:border-line-strong focus-within:ring-1 focus-within:ring-accent/35">
         {attachments.length > 0 ? (
           <div className="flex flex-wrap gap-1.5 px-3 pt-2.5">
@@ -330,6 +503,31 @@ export function Composer() {
                 </motion.button>
               );
             })}
+            <motion.button
+              type="button"
+              onClick={() => setSkillsOpen((open) => !open)}
+              disabled={Boolean(streaming) || workspaceBusy}
+              data-chat-skills
+              whileTap={{ scale: 0.98 }}
+              transition={snap}
+              aria-expanded={skillsOpen}
+              aria-haspopup="dialog"
+              aria-label={t("chat.skillsAria", { n: activeSkills.length })}
+              className={cn(
+                "flex h-6 items-center gap-1.5 rounded px-2 text-[11px] transition-colors disabled:opacity-60",
+                activeSkills.length > 0
+                  ? "bg-accent/15 text-accent-hover ring-1 ring-inset ring-accent/30"
+                  : "text-ink-3 hover:bg-surface-3 hover:text-ink-2",
+              )}
+            >
+              <Sparkles size={12} strokeWidth={1.8} />
+              <span>{t("chat.skills")}</span>
+              {activeSkills.length > 0 ? (
+                <span className="min-w-[14px] rounded-full bg-accent px-1 text-center font-mono text-[9px] leading-[14px] text-white">
+                  {activeSkills.length}
+                </span>
+              ) : null}
+            </motion.button>
             {workspaceRoot ? (
               <span
                 data-workspace-chip

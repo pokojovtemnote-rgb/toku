@@ -10,6 +10,7 @@ mod hf;
 pub mod models;
 mod providers;
 mod secrets;
+mod skills;
 mod state;
 #[cfg(test)]
 mod tool_tests;
@@ -24,11 +25,16 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let data_dir = app
-                .path()
-                .app_data_dir()
-                .map_err(|error| format!("app data dir is unavailable: {error}"))?;
+            let data_dir = match std::env::var_os("TOKU_DATA_DIR") {
+                Some(value) => std::path::PathBuf::from(value),
+                None => app
+                    .path()
+                    .app_data_dir()
+                    .map_err(|error| format!("app data dir is unavailable: {error}"))?,
+            };
             std::fs::create_dir_all(&data_dir)?;
+            skills::set_data_dir(data_dir.clone());
+            skills::sync_builtins(&data_dir)?;
 
             let db = db::Db::open(&data_dir.join("toku.db"))?;
             let secrets = std::sync::Arc::new(secrets::Keyring);
@@ -97,6 +103,11 @@ pub fn run() {
             commands::tools::mcp_list,
             commands::tools::mcp_save,
             commands::tools::mcp_delete,
+            commands::skills::skills_list,
+            commands::skills::skills_save,
+            commands::skills::skills_delete,
+            commands::skills::skills_set_enabled,
+            commands::skills::skills_import,
         ])
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {

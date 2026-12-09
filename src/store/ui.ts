@@ -79,6 +79,7 @@ interface UiState {
   sidebarOpen: boolean;
   telemetryOpen: boolean;
   tools: Record<ToolId, boolean>;
+  skillsByChat: Record<string, string[]>;
   workspaceRoot: string | null;
   workspaceBusy: boolean;
   toolSteps: ToolStep[];
@@ -114,6 +115,7 @@ interface UiState {
   loadWorkspace: () => Promise<void>;
   chooseWorkspace: (clear?: boolean) => Promise<boolean>;
   toggleTool: (tool: ToolId) => Promise<void>;
+  setChatSkills: (ids: string[]) => void;
   markEditRolledBack: (streamId: string, callId: string) => void;
   newChat: () => void;
   loadChats: () => Promise<void>;
@@ -270,6 +272,7 @@ export const useUi = create<UiState>((set, get) => {
     const streamId = crypto.randomUUID();
     const assistantId = `local-assistant-${streamId}`;
     const userId = `local-user-${streamId}`;
+    const skillIds = state.skillsByChat[state.activeChatId ?? ""] ?? [];
     const createdAtMs = display.createdAtMs;
     const optimisticUser: ChatMessage = {
       id: userId,
@@ -339,6 +342,16 @@ export const useUi = create<UiState>((set, get) => {
       if (event.type === "start") {
         set((current) => ({
           activeChatId: event.conversationId,
+          skillsByChat:
+            current.activeChatId === null &&
+            (current.skillsByChat[""]?.length ?? 0) > 0
+              ? (Object.fromEntries([
+                  ...Object.entries(current.skillsByChat).filter(
+                    ([key]) => key !== "",
+                  ),
+                  [event.conversationId, current.skillsByChat[""] ?? []],
+                ]) as Record<string, string[]>)
+              : current.skillsByChat,
           messages: current.messages.map((message) =>
             message.id === userId
               ? { ...message, id: event.userMessageId, conversationId: event.conversationId }
@@ -486,6 +499,7 @@ export const useUi = create<UiState>((set, get) => {
           temperature: null,
           maxTokens: null,
           tools: { ...state.tools },
+          skills: skillIds,
         },
         handle,
       );
@@ -518,6 +532,7 @@ export const useUi = create<UiState>((set, get) => {
     sidebarOpen: true,
     telemetryOpen: false,
     tools: { web: false, files: false, terminal: false, mcp: false },
+    skillsByChat: {},
     workspaceRoot: null,
     workspaceBusy: false,
     toolSteps: [],
@@ -588,6 +603,14 @@ export const useUi = create<UiState>((set, get) => {
       }
       set((state) => ({ tools: { ...state.tools, [tool]: !state.tools[tool] } }));
     },
+    setChatSkills: (ids) => {
+      set((state) => ({
+        skillsByChat: {
+          ...state.skillsByChat,
+          [state.activeChatId ?? ""]: ids,
+        },
+      }));
+    },
     markEditRolledBack: (streamId, callId) => {
       set((state) => ({
         toolSteps: state.toolSteps.map((step) =>
@@ -599,7 +622,7 @@ export const useUi = create<UiState>((set, get) => {
     newChat: () => {
       const active = get().streaming;
       if (active) void ipc.chatAbort(active.streamId);
-      set({
+      set((state) => ({
         view: "chat",
         activeChatId: null,
         messages: [],
@@ -607,7 +630,8 @@ export const useUi = create<UiState>((set, get) => {
         visionActive: false,
         streaming: null,
         chatError: null,
-      });
+        skillsByChat: { ...state.skillsByChat, "": [] },
+      }));
     },
 
     loadChats: async () => {
@@ -628,8 +652,16 @@ export const useUi = create<UiState>((set, get) => {
         const last = [...detail.messages]
           .reverse()
           .find((message) => message.role === "assistant");
+        const restoredSteps = detail.messages.flatMap((message) =>
+          ((message.toolSteps as ToolStep[] | undefined) ?? []).map((step) => ({
+            ...step,
+            streamId: "",
+            messageId: message.id,
+          })),
+        );
         set({
           messages: detail.messages,
+          toolSteps: restoredSteps,
           chatLoading: false,
           metrics: last
             ? {

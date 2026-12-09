@@ -70,6 +70,8 @@ export const enModels = {
   "models.fit.partialRam": "Partial RAM",
   "models.fit.tooLarge": "Too large",
   "models.reducedQuality": "Reduced quality: only a compact quant fits this machine.",
+  "models.freeRamHint":
+    "Only {free} GB of RAM is free right now — close other apps before launching.",
   "models.loadingFiles": "Loading files…",
   "models.noGguf": "This repository has no GGUF weights for the main model.",
   "models.quants": "Quants",
@@ -190,6 +192,8 @@ export const ruModels: Record<ModelsKey, string> = {
   "models.fit.partialRam": "Часть в RAM",
   "models.fit.tooLarge": "Не поместится",
   "models.reducedQuality": "Качество снижено: в память помещается только компактный квант.",
+  "models.freeRamHint":
+    "Сейчас свободно {free} ГБ RAM — закройте лишние приложения перед запуском.",
   "models.loadingFiles": "Загружаем файлы…",
   "models.noGguf": "В этом репозитории нет GGUF-весов основной модели.",
   "models.quants": "Кванты",

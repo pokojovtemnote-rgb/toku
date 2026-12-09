@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::protocol::{receive, Part, TargetEndpoint};
 use super::tool_protocol::MAX_CALLS;
-use super::{ChatEvent, ChatMessage, ChatStreamReq, ChatStreamResult};
+use super::{ChatEvent, ChatMessage, ChatRole, ChatStreamReq, ChatStreamResult, ChatTurn};
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
 use crate::providers::ProviderProtocol;
@@ -397,12 +397,13 @@ pub(crate) async fn run_stream_with_tools(
 
 async fn run_generation(
     db: &Db,
-    req: ChatStreamReq,
+    mut req: ChatStreamReq,
     endpoint: TargetEndpoint,
     job: &ActiveStream,
     dispatch: &Dispatch<'_>,
     send: &impl Fn(ChatEvent),
 ) -> AppResult<(ChatStreamResult, Option<ChatEvent>, ChatEvent)> {
+    let skill_prompt = crate::skills::prompt_for(db, &req.skills)?;
     let mut body = endpoint.payload(&req)?;
     let token = &job.token;
     if let Some(definitions) = dispatch.definitions(endpoint.protocol) {
@@ -410,6 +411,23 @@ async fn run_generation(
     }
     let (result, user_message_id, mut message) =
         db.start_chat(req.conversation_id.as_deref(), &req.messages)?;
+    if let Some(prompt) = skill_prompt {
+        // The injected turn is wire-only: it is added after the visible history
+        // has been persisted so it can never appear in the conversation.
+        req.messages.insert(
+            0,
+            ChatTurn {
+                role: ChatRole::System,
+                content: prompt,
+                reasoning: None,
+                attachments: Vec::new(),
+            },
+        );
+        body = endpoint.payload(&req)?;
+        if let Some(definitions) = dispatch.definitions(endpoint.protocol) {
+            body["tools"] = definitions;
+        }
+    }
     send(ChatEvent::Start {
         conversation_id: result.conversation_id.clone(),
         user_message_id,
@@ -568,6 +586,7 @@ async fn stream_steps(
                 arguments: call.arguments.clone().unwrap_or(Value::Null),
             });
             let started = Instant::now();
+            let mut approval_value: Option<Value> = None;
             let executed = dispatch
                 .execute(
                     &call.name,
@@ -575,6 +594,9 @@ async fn stream_steps(
                     job,
                     &call_id,
                     |approval| {
+                        if let Ok(value) = serde_json::to_value(&approval) {
+                            approval_value = Some(value);
+                        }
                         send(ChatEvent::ToolApprovalRequired {
                             stream_id: job.id.clone(),
                             call_id: call_id.clone(),
@@ -617,6 +639,27 @@ async fn stream_steps(
                     "preview": crate::tools::files::bound(&text, 12 * 1024),
                 });
             }
+            let duration_ms = started.elapsed().as_millis() as u64;
+            let persisted_display = display
+                .as_ref()
+                .filter(|value| value.to_string().len() <= 512 * 1024);
+            let record = json!({
+                "callId": &call_id,
+                "name": &call.name,
+                "arguments": &call.arguments,
+                "status": status,
+                "result": &result,
+                "display": persisted_display,
+                "durationMs": duration_ms,
+                "approval": &approval_value,
+            });
+            if let Some(array) = message
+                .tool_steps
+                .get_or_insert_with(|| json!([]))
+                .as_array_mut()
+            {
+                array.push(record);
+            }
             let content = json!({"status":status,"result":result}).to_string();
             send(ChatEvent::ToolResult {
                 stream_id: job.id.clone(),
@@ -625,7 +668,7 @@ async fn stream_steps(
                 result,
                 display,
                 status,
-                duration_ms: started.elapsed().as_millis() as u64,
+                duration_ms,
             });
             match endpoint.protocol {
                 ProviderProtocol::Openai => messages.push(json!({"role":"tool","tool_call_id":call.id,"content":content})),
