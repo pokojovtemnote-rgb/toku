@@ -127,6 +127,9 @@ interface UiState {
   regenerate: () => Promise<boolean>;
   setActiveTarget: (target: ModelTarget | null) => void;
   setProviders: (providers: ProviderProfile[]) => void;
+  upsertProvider: (profile: ProviderProfile) => void;
+  removeProvider: (id: string) => void;
+  refreshProviders: () => Promise<void>;
   setSelectedModel: (id: string | null) => void;
   setComposing: (composing: boolean) => void;
   setVisionActive: (active: boolean) => void;
@@ -149,6 +152,15 @@ interface UiState {
 function titleFrom(text: string): string {
   const single = text.replace(/\s+/g, " ").trim();
   return single.length > 48 ? `${single.slice(0, 47)}…` : single;
+}
+
+function isBlankAssistant(message: ChatMessage): boolean {
+  return (
+    message.role === "assistant" &&
+    message.content.trim() === "" &&
+    !message.reasoning &&
+    (message.toolSteps?.length ?? 0) === 0
+  );
 }
 
 function localTarget(model: LocalModel): ModelTarget {
@@ -178,6 +190,7 @@ function summaryFor(
 export const useUi = create<UiState>((set, get) => {
   let stream: { id: string; controller: AbortController } | null = null;
   let workspaceRequest = 0;
+  let providersRequest = 0;
 
   const settleTools = (streamId: string) => {
     set((state) => ({
@@ -478,13 +491,32 @@ export const useUi = create<UiState>((set, get) => {
         return;
       }
       if (event.type === "error") {
-        set({
-          streaming: null,
-          chatError: {
-            code: event.code,
-            message: event.message,
-            retryable: event.retryable,
-          },
+        set((current) => {
+          const messages = [...current.messages];
+          let lastAssistant = -1;
+          for (let index = messages.length - 1; index >= 0; index -= 1) {
+            if (messages[index]?.role === "assistant") {
+              lastAssistant = index;
+              break;
+            }
+          }
+          const message = lastAssistant >= 0 ? messages[lastAssistant] : undefined;
+          if (
+            message &&
+            isBlankAssistant(message) &&
+            !current.toolSteps.some((step) => step.messageId === message.id)
+          ) {
+            messages.splice(lastAssistant, 1);
+          }
+          return {
+            streaming: null,
+            chatError: {
+              code: event.code,
+              message: event.message,
+              retryable: event.retryable,
+            },
+            messages,
+          };
         });
       }
     };
@@ -649,10 +681,13 @@ export const useUi = create<UiState>((set, get) => {
       try {
         const detail = await ipc.chatGet(id);
         const target = get().activeTarget;
-        const last = [...detail.messages]
+        const messages = detail.messages.filter(
+          (message) => !isBlankAssistant(message),
+        );
+        const last = [...messages]
           .reverse()
           .find((message) => message.role === "assistant");
-        const restoredSteps = detail.messages.flatMap((message) =>
+        const restoredSteps = messages.flatMap((message) =>
           ((message.toolSteps as ToolStep[] | undefined) ?? []).map((step) => ({
             ...step,
             streamId: "",
@@ -660,7 +695,7 @@ export const useUi = create<UiState>((set, get) => {
           })),
         );
         set({
-          messages: detail.messages,
+          messages,
           toolSteps: restoredSteps,
           chatLoading: false,
           metrics: last
@@ -734,6 +769,24 @@ export const useUi = create<UiState>((set, get) => {
       const target = state.activeTarget;
       if (!target || state.streaming) return false;
       const messages = [...state.messages];
+      const turns: ChatTurn[] = messages.map((message) => ({
+        role: message.role,
+        content: message.content,
+        reasoning: message.reasoning,
+        attachments: message.attachments,
+      }));
+      const trailing = messages.at(-1);
+      if (trailing?.role === "user") {
+        // A failed attempt leaves the user turn without a reply. Retry that
+        // turn instead of regenerating an older assistant message.
+        if (!trailing.content.trim()) return false;
+        return submit(turns, {
+          userText: trailing.content,
+          attachments: trailing.attachments,
+          createdAtMs: trailing.createdAtMs,
+          appendUser: false,
+        });
+      }
       let lastAssistant = -1;
       for (let index = messages.length - 1; index >= 0; index -= 1) {
         if (messages[index]?.role === "assistant") {
@@ -746,15 +799,9 @@ export const useUi = create<UiState>((set, get) => {
         .reverse()
         .find((message) => message.role === "user");
       if (!lastUser) return false;
-      const kept = messages.slice(0, lastAssistant);
-      const turns: ChatTurn[] = kept.map((message) => ({
-        role: message.role,
-        content: message.content,
-        reasoning: message.reasoning,
-        attachments: message.attachments,
-      }));
-      set({ messages: kept });
-      return submit(turns, {
+      const kept = turns.slice(0, lastAssistant);
+      set({ messages: messages.slice(0, lastAssistant) });
+      return submit(kept, {
         userText: lastUser.content,
         attachments: lastUser.attachments,
         createdAtMs: lastUser.createdAtMs,
@@ -770,6 +817,32 @@ export const useUi = create<UiState>((set, get) => {
         modelHintAt: 0,
       }),
     setProviders: (providers) => set({ providers }),
+    upsertProvider: (profile) => {
+      providersRequest += 1;
+      set((state) => ({
+        providers: state.providers.some((item) => item.id === profile.id)
+          ? state.providers.map((item) =>
+              item.id === profile.id ? profile : item,
+            )
+          : [...state.providers, profile],
+      }));
+    },
+    removeProvider: (id) => {
+      providersRequest += 1;
+      set((state) => ({
+        providers: state.providers.filter((profile) => profile.id !== id),
+      }));
+    },
+    refreshProviders: async () => {
+      const request = ++providersRequest;
+      try {
+        const providers = await ipc.providersList();
+        if (request === providersRequest) set({ providers });
+      } catch {
+        // Keep the last known profiles so a transient read error does not
+        // clear the model picker.
+      }
+    },
     setSelectedModel: (id) => {
       const model = get().models.find((item) => item.id === id) ?? null;
       set({

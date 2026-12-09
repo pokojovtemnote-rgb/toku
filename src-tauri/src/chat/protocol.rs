@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
@@ -53,13 +55,26 @@ impl TargetEndpoint {
                 body["system"] = json!(system.join("\n\n"));
             }
         } else {
-            body["stream_options"] = json!({ "include_usage": true });
+            // OpenCode Go's OpenAI-compatible gateway rejects stream_options.
+            if self.preset != "opencode-go" {
+                body["stream_options"] = json!({ "include_usage": true });
+            }
             if let Some(max_tokens) = req.max_tokens {
                 body["max_tokens"] = json!(max_tokens);
             }
         }
         if let Some(temperature) = req.temperature {
             body["temperature"] = json!(temperature);
+        }
+        Ok(body)
+    }
+
+    /// Produces the exact JSON that goes on the wire. OpenAI-compatible
+    /// gateways are strict about empty tool arrays and orphaned tool choices.
+    pub(super) fn wire_body(&self, body: &Value) -> AppResult<Value> {
+        let mut body = body.clone();
+        if self.protocol == ProviderProtocol::Openai {
+            sanitize_openai_body(&mut body)?;
         }
         Ok(body)
     }
@@ -80,6 +95,86 @@ impl TargetEndpoint {
             self.key.as_deref(),
         )
     }
+}
+
+const OPENAI_MESSAGE_FIELDS: &[&str] = &["role", "content", "name", "tool_calls", "tool_call_id"];
+
+fn payload_invalid() -> AppError {
+    AppError::internal("Cannot encode the chat request")
+}
+
+fn valid_tool_calls(value: &Value) -> bool {
+    value.as_array().is_some_and(|calls| {
+        calls.iter().all(|call| {
+            call["id"].as_str().is_some_and(|id| !id.is_empty())
+                && call["type"] == "function"
+                && call["function"]["name"]
+                    .as_str()
+                    .is_some_and(|name| !name.is_empty())
+                && call["function"]["arguments"].is_string()
+        })
+    })
+}
+
+fn sanitize_openai_body(body: &mut Value) -> AppResult<()> {
+    let object = body.as_object_mut().ok_or_else(payload_invalid)?;
+    let has_tools = object
+        .get("tools")
+        .and_then(Value::as_array)
+        .is_some_and(|tools| !tools.is_empty());
+    if !has_tools {
+        object.remove("tools");
+        object.remove("tool_choice");
+    } else if object.get("tool_choice").is_some_and(Value::is_null) {
+        object.remove("tool_choice");
+    }
+    let messages = object
+        .get_mut("messages")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(payload_invalid)?;
+    for message in messages {
+        let map = message.as_object_mut().ok_or_else(payload_invalid)?;
+        map.retain(|key, _| OPENAI_MESSAGE_FIELDS.contains(&key.as_str()));
+        let role = map
+            .get("role")
+            .and_then(Value::as_str)
+            .ok_or_else(payload_invalid)?;
+        let content = map.get("content");
+        match role {
+            "system" | "user" => {
+                if !content.is_some_and(|content| content.is_string() || content.is_array()) {
+                    return Err(payload_invalid());
+                }
+            }
+            "assistant" => {
+                if !content.is_some_and(|content| {
+                    content.is_string() || content.is_array() || content.is_null()
+                }) {
+                    return Err(payload_invalid());
+                }
+            }
+            "tool" => {
+                let valid = content.is_some_and(Value::is_string)
+                    && map
+                        .get("tool_call_id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| !id.is_empty());
+                if !valid {
+                    return Err(payload_invalid());
+                }
+            }
+            _ => return Err(payload_invalid()),
+        }
+        if let Some(calls) = map.get("tool_calls") {
+            if role != "assistant" || !valid_tool_calls(calls) {
+                return Err(payload_invalid());
+            }
+        }
+        if role != "tool" && map.contains_key("tool_call_id") {
+            return Err(payload_invalid());
+        }
+    }
+    Ok(())
 }
 
 fn message_content(turn: &ChatTurn, anthropic: bool) -> Value {
@@ -342,19 +437,29 @@ pub(super) async fn receive(
     token: &CancellationToken,
     mut emit: impl FnMut(Part<'_>),
 ) -> AppResult<Round> {
+    let body = endpoint.wire_body(body)?;
     let response = endpoint
-        .request(body)?
+        .request(&body)?
         .send()
         .await
         .map_err(|_| providers::unreachable())?;
-    if !response.status().is_success() {
-        return Err(providers::status_error(response.status()));
+    let status = response.status();
+    if !status.is_success() {
+        let detail = tokio::time::timeout(Duration::from_secs(10), response.text())
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default();
+        return Err(providers::response_error(status, &detail));
     }
     let mut stream = response.bytes_stream();
     let mut sse = Sse::default();
     let mut finished_choice = false;
     let mut round = Round::default();
-    let track_tools = body.get("tools").is_some();
+    let track_tools = body
+        .get("tools")
+        .and_then(Value::as_array)
+        .is_some_and(|tools| !tools.is_empty());
     let mut event = |data: &[u8]| {
         if token.is_cancelled() {
             return Ok(true);
@@ -385,6 +490,135 @@ pub(super) async fn receive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn payload_request(max_tokens: Option<u32>) -> ChatStreamReq {
+        ChatStreamReq {
+            stream_id: "test-stream".into(),
+            conversation_id: None,
+            target: crate::chat::ModelTarget::Local {
+                model_id: "model".into(),
+                _model_name: "Model".into(),
+                _supports_vision: false,
+            },
+            messages: vec![
+                ChatTurn {
+                    role: ChatRole::System,
+                    content: "System prompt".into(),
+                    reasoning: None,
+                    attachments: Vec::new(),
+                },
+                ChatTurn {
+                    role: ChatRole::User,
+                    content: "Hello".into(),
+                    reasoning: None,
+                    attachments: Vec::new(),
+                },
+            ],
+            temperature: Some(0.2),
+            max_tokens,
+            tools: None,
+            skills: Vec::new(),
+        }
+    }
+
+    fn payload_endpoint(preset: &str) -> TargetEndpoint {
+        TargetEndpoint {
+            base_url: String::new(),
+            protocol: ProviderProtocol::Openai,
+            preset: preset.into(),
+            key: Some("example-key".into()),
+            model: "model".into(),
+            model_label: "Model".into(),
+            provider_id: Some("provider".into()),
+            supports_vision: false,
+        }
+    }
+
+    #[test]
+    fn opencode_go_payload_drops_stream_options_and_uses_max_tokens() {
+        let body = payload_endpoint("opencode-go")
+            .payload(&payload_request(Some(512)))
+            .unwrap();
+        assert!(body.get("stream_options").is_none());
+        assert_eq!(body["max_tokens"], json!(512));
+        assert!(body.get("max_completion_tokens").is_none());
+        assert_eq!(body["stream"], json!(true));
+    }
+
+    #[test]
+    fn custom_openai_payload_keeps_stream_usage() {
+        let body = payload_endpoint("custom")
+            .payload(&payload_request(Some(512)))
+            .unwrap();
+        assert_eq!(body["stream_options"], json!({"include_usage": true}));
+        assert_eq!(body["max_tokens"], json!(512));
+    }
+
+    #[test]
+    fn openai_wire_body_omits_empty_tools_and_orphan_tool_choice() {
+        let endpoint = payload_endpoint("opencode-go");
+        let mut body = endpoint.payload(&payload_request(Some(512))).unwrap();
+        body["tools"] = json!([]);
+        body["tool_choice"] = json!("auto");
+        body["messages"][0]["provider_extra"] = json!(true);
+        let wire = endpoint.wire_body(&body).unwrap();
+        assert!(wire.get("tools").is_none());
+        assert!(wire.get("tool_choice").is_none());
+        let keys = wire["messages"][0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        assert_eq!(keys, ["content", "role"]);
+    }
+
+    #[test]
+    fn openai_wire_body_keeps_standard_tool_shapes_and_removes_extras() {
+        let endpoint = payload_endpoint("custom");
+        let mut body = endpoint.payload(&payload_request(None)).unwrap();
+        body["tools"] = json!([{
+            "type": "function",
+            "function": {"name": "web_search", "description": "Search", "parameters": {"type": "object"}}
+        }]);
+        body["tool_choice"] = json!({"type": "function", "function": {"name": "web_search"}});
+        body["messages"] = json!([
+            {"role": "system", "content": "System prompt", "system_extra": true},
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": null, "assistant_extra": true, "tool_calls": [
+                {"id": "call-1", "type": "function", "function": {
+                    "name": "web_search", "arguments": "{\"query\":\"x\"}"
+                }}
+            ]},
+            {"role": "tool", "tool_call_id": "call-1", "content": "{\"status\":\"success\"}", "tool_extra": true}
+        ]);
+        let wire = endpoint.wire_body(&body).unwrap();
+        assert_eq!(wire["tools"].as_array().unwrap().len(), 1);
+        assert_eq!(wire["tool_choice"]["function"]["name"], "web_search");
+        let keys = |index: usize| {
+            wire["messages"][index]
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys(0), ["content", "role"]);
+        assert_eq!(keys(2), ["content", "role", "tool_calls"]);
+        assert_eq!(keys(3), ["content", "role", "tool_call_id"]);
+        assert!(!wire.to_string().contains("_extra"));
+    }
+
+    #[test]
+    fn anthropic_payload_is_left_untouched() {
+        let mut endpoint = payload_endpoint("anthropic");
+        endpoint.protocol = ProviderProtocol::Anthropic;
+        let body = endpoint.payload(&payload_request(None)).unwrap();
+        assert_eq!(body["max_tokens"], json!(4096));
+        assert_eq!(body["system"], json!("System prompt"));
+        assert!(body.get("stream_options").is_none());
+        assert_eq!(endpoint.wire_body(&body).unwrap(), body);
+    }
 
     #[test]
     fn openai_reasoning_is_a_fallback_without_duplicates() {

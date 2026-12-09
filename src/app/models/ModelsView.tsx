@@ -275,6 +275,18 @@ export function ModelsView() {
     ? (results.find((result) => result.id === selectedRepo) ?? null)
     : null;
 
+  // The detail pane follows the visible list. When a search or filter hides
+  // the selected row, drop the stale selection so the right side is empty
+  // instead of showing a model that is no longer in the results.
+  useEffect(() => {
+    if (!selection) return;
+    const visible =
+      selection.kind === "installed"
+        ? installed.some((model) => model.id === selection.id)
+        : remote.some((result) => result.id === selection.repo);
+    if (!visible) setSelection(null);
+  }, [installed, remote, selection]);
+
   const importPaths = useCallback(
     async (paths: string[]) => {
       setImporting(true);

@@ -64,6 +64,42 @@ export function quantTag(label: string): string {
   return tokens.at(-1)?.toUpperCase() ?? label;
 }
 
+/** Splits a filename into lowercase tokens used to detect variant markers. */
+function variantTokens(value: string): string[] {
+  return value
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+}
+
+/**
+ * Compact marker that tells apart two groups with the same clean quant tag
+ * (UD, imatrix, repack, a short filename suffix). The tag stays primary and
+ * the full filename remains available in the row title.
+ */
+export function quantVariant(filename: string, tag: string): string | null {
+  const path = filename.replace(/\\/g, "/");
+  const stem = (path.split("/").pop() ?? path)
+    .replace(/\.gguf$/i, "")
+    .replace(/-\d{5}-of-\d{5}$/i, "");
+  const tokens = variantTokens(path);
+  const markers: string[] = [];
+  if (tokens.includes("ud")) markers.push("UD");
+  if (tokens.includes("imatrix")) markers.push("imatrix");
+  if (markers.length > 0) return markers.join(" · ");
+
+  const base = tag.replace(/^UD-/, "").toLowerCase();
+  const index = stem.toLowerCase().lastIndexOf(base);
+  if (index >= 0) {
+    const suffix = stem
+      .slice(index + base.length)
+      .replace(/^[-._\s]+/, "")
+      .replace(/[-._\s]+$/, "");
+    if (suffix) return suffix.slice(0, 24);
+  }
+  return null;
+}
+
 /** GiB with one decimal in the active locale, matching format.ts helpers. */
 function freeRamGiB(bytes: number): string {
   return new Intl.NumberFormat(getActiveLocale(), {
@@ -156,6 +192,39 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
         ) ?? null)
       : null;
   const ram = assessment as AssessmentWithRam | null;
+
+  const rows = useMemo(() => {
+    const entries = groups.map((group) => {
+      const quant =
+        assessment?.quants.find(
+          (item) => item.sizeBytes === group.sizeBytes,
+        ) ?? null;
+      const filename = group.files[0]?.filename ?? group.quantization;
+      const tag = quantTag(quant?.label ?? group.quantization);
+      return {
+        group,
+        quant,
+        filename,
+        tag,
+        baseTag: tag.replace(/^UD-/, ""),
+      };
+    });
+    const counts = new Map<string, number>();
+    for (const entry of entries) {
+      counts.set(entry.baseTag, (counts.get(entry.baseTag) ?? 0) + 1);
+    }
+    return entries.map((entry) => {
+      const duplicate = (counts.get(entry.baseTag) ?? 0) > 1;
+      return {
+        ...entry,
+        duplicate,
+        tag: duplicate ? entry.baseTag : entry.tag,
+        variant: duplicate
+          ? quantVariant(entry.filename, entry.tag)
+          : null,
+      };
+    });
+  }, [groups, assessment]);
 
   const projectors = useMemo(() => {
     if (assessment && assessment.mmprojs.length > 0) {
@@ -278,60 +347,60 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
               {t("models.quants")}
             </div>
             <div className="mt-1.5 space-y-0.5">
-              {groups.map((group) => {
-                const quant =
-                  assessment?.quants.find(
-                    (item) => item.sizeBytes === group.sizeBytes,
-                  ) ?? null;
-                const selected = group.key === activeKey;
-                const tag = quantTag(quant?.label ?? group.quantization);
-                const filename =
-                  group.files[0]?.filename ?? group.quantization;
-                return (
-                  <button
-                    key={group.key}
-                    type="button"
-                    aria-pressed={selected}
-                    data-quant-row
-                    data-recommended={quant?.recommended ? "true" : "false"}
-                    onClick={() => setActiveKey(group.key)}
-                    className={cn(
-                      "flex min-h-8 w-full items-center gap-2 rounded px-2 py-1 text-left transition-colors",
-                      selected ? "bg-surface-3" : "hover:bg-surface-2",
-                    )}
-                  >
-                    <span
+              {rows.map(
+                ({ group, quant, filename, tag, duplicate, variant }) => {
+                  const selected = group.key === activeKey;
+                  return (
+                    <button
+                      key={group.key}
+                      type="button"
+                      aria-pressed={selected}
+                      data-quant-row
+                      data-recommended={quant?.recommended ? "true" : "false"}
+                      onClick={() => setActiveKey(group.key)}
                       className={cn(
-                        "h-1 w-1 shrink-0 rounded-full",
-                        selected ? "bg-accent" : "bg-transparent",
+                        "flex min-h-8 w-full items-center gap-2 rounded px-2 py-1 text-left transition-colors",
+                        selected ? "bg-surface-3" : "hover:bg-surface-2",
                       )}
-                    />
-                    <span className="min-w-0 flex-1" title={filename}>
+                    >
                       <span
-                        data-quant-tag
-                        className="block whitespace-nowrap font-mono text-[11.5px] leading-tight text-ink"
-                      >
-                        {tag}
+                        className={cn(
+                          "h-1 w-1 shrink-0 rounded-full",
+                          selected ? "bg-accent" : "bg-transparent",
+                        )}
+                      />
+                      <span className="min-w-0 flex-1" title={filename}>
+                        <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap font-mono text-[11.5px] leading-tight text-ink">
+                          <span data-quant-tag>{tag}</span>
+                          {duplicate ? (
+                            <span
+                              data-quant-variant
+                              className="rounded border border-line px-1 font-sans text-[9px] font-normal leading-[14px] text-ink-3"
+                            >
+                              {variant ?? t("models.variantPlain")}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="block truncate text-[10px] leading-tight text-ink-3">
+                          {filename}
+                        </span>
                       </span>
-                      <span className="block truncate text-[10px] leading-tight text-ink-3">
-                        {filename}
+                      {quant?.status === "too_large" ? (
+                        <span className="shrink-0 text-[9.5px] text-[#DC2626]">
+                          {t("models.wontFit")}
+                        </span>
+                      ) : quant?.recommended ? (
+                        <span className="shrink-0 text-[10px] text-accent">
+                          {t("models.recommendedLower")}
+                        </span>
+                      ) : null}
+                      <span className="shrink-0 font-mono text-[10.5px] text-ink-3">
+                        {formatBytes(group.sizeBytes)}
                       </span>
-                    </span>
-                    {quant?.status === "too_large" ? (
-                      <span className="shrink-0 text-[9.5px] text-[#DC2626]">
-                        {t("models.wontFit")}
-                      </span>
-                    ) : quant?.recommended ? (
-                      <span className="shrink-0 text-[10px] text-accent">
-                        {t("models.recommendedLower")}
-                      </span>
-                    ) : null}
-                    <span className="shrink-0 font-mono text-[10.5px] text-ink-3">
-                      {formatBytes(group.sizeBytes)}
-                    </span>
-                  </button>
-                );
-              })}
+                    </button>
+                  );
+                },
+              )}
             </div>
 
             {projectors.length > 0 ? (

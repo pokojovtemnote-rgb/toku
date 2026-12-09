@@ -43,7 +43,7 @@ function ProviderDialog({
   preset: ProviderPreset;
   profile: ProviderProfile | null;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (profile: ProviderProfile | null) => void;
 }) {
   const t = useT();
   const presetName = preset.labelKey ? t(preset.labelKey) : preset.name;
@@ -117,6 +117,17 @@ function ProviderDialog({
     );
   };
 
+  const selectAll = () => {
+    if (visibleModels.length === 0) return;
+    setEnabled((current) => {
+      const next = new Set(current);
+      for (const model of visibleModels) next.add(model.id);
+      return [...next];
+    });
+  };
+
+  const resetSelection = () => setEnabled([]);
+
   const addManual = () => {
     const id = manual.trim();
     if (!id) return;
@@ -139,7 +150,7 @@ function ProviderDialog({
     setSaving(true);
     setError(null);
     try {
-      await ipc.providerSave({
+      const saved = await ipc.providerSave({
         id: profile?.id ?? null,
         preset: preset.id,
         name: name.trim() || presetName,
@@ -149,7 +160,7 @@ function ProviderDialog({
         enabledModels: enabled,
         supportsVision,
       });
-      onSaved();
+      onSaved(saved);
     } catch (cause) {
       setError(toAppError(cause).message);
     } finally {
@@ -163,7 +174,7 @@ function ProviderDialog({
     setError(null);
     try {
       await ipc.providerDelete(profile.id);
-      onSaved();
+      onSaved(null);
     } catch (cause) {
       setError(toAppError(cause).message);
       setSaving(false);
@@ -312,7 +323,7 @@ function ProviderDialog({
             </span>
           </label>
 
-          <div className="flex items-center justify-between border-t border-line pt-3">
+          <div className="flex items-center justify-between gap-2 border-t border-line pt-3">
             <button
               type="button"
               data-provider-test
@@ -325,9 +336,29 @@ function ProviderDialog({
               ) : null}
               {testing ? t("providers.dialog.testing") : t("providers.dialog.test")}
             </button>
-            <span className="font-mono text-[10px] text-ink-3">
-              {t("providers.dialog.selected", { n: enabled.length })}
-            </span>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <button
+                type="button"
+                data-provider-select-all
+                onClick={selectAll}
+                disabled={visibleModels.length === 0}
+                className="h-6 rounded border border-line px-1.5 text-[10px] text-ink-3 transition-colors hover:border-line-strong hover:text-ink disabled:opacity-40"
+              >
+                {t("providers.dialog.selectAll")}
+              </button>
+              <button
+                type="button"
+                data-provider-reset
+                onClick={resetSelection}
+                disabled={enabled.length === 0}
+                className="h-6 rounded border border-line px-1.5 text-[10px] text-ink-3 transition-colors hover:border-line-strong hover:text-ink disabled:opacity-40"
+              >
+                {t("providers.dialog.reset")}
+              </button>
+              <span className="font-mono text-[10px] text-ink-3">
+                {t("providers.dialog.selected", { n: enabled.length })}
+              </span>
+            </div>
           </div>
 
           {error ? (
@@ -431,7 +462,7 @@ function ProviderDialog({
               </div>
 
               {enabled.length > 0 ? (
-                <div className="mt-2 flex flex-wrap gap-1">
+                <div className="mt-2 flex max-h-48 flex-wrap gap-1 overflow-y-auto pr-0.5">
                   {enabled.map((id) => (
                     <span
                       key={id}
@@ -493,24 +524,18 @@ function ProviderDialog({
 
 export function ProviderCatalog() {
   const providers = useUi((s) => s.providers);
-  const setProviders = useUi((s) => s.setProviders);
+  const upsertProvider = useUi((s) => s.upsertProvider);
+  const removeProvider = useUi((s) => s.removeProvider);
+  const refreshProviders = useUi((s) => s.refreshProviders);
   const [selected, setSelected] = useState<{
     preset: ProviderPreset;
     profile: ProviderProfile | null;
   } | null>(null);
   const t = useT();
 
-  const refresh = async () => {
-    try {
-      setProviders(await ipc.providersList());
-    } catch {
-      setProviders([]);
-    }
-  };
-
   useEffect(() => {
-    void refresh();
-  }, []);
+    void refreshProviders();
+  }, [refreshProviders]);
 
   const connected = PROVIDER_PRESETS.map((preset) => ({
     preset,
@@ -600,9 +625,14 @@ export function ProviderCatalog() {
             preset={selected.preset}
             profile={selected.profile}
             onClose={() => setSelected(null)}
-            onSaved={() => {
+            onSaved={(saved) => {
+              if (saved) {
+                upsertProvider(saved);
+              } else if (selected.profile) {
+                removeProvider(selected.profile.id);
+              }
               setSelected(null);
-              void refresh();
+              void refreshProviders();
             }}
           />
         ) : null}

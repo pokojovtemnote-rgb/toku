@@ -135,6 +135,19 @@ export function SettingsView() {
   }, [section]);
 
   useEffect(() => {
+    const target = window as Window & { __tokuOpenSkills?: boolean };
+    const openSkills = () => {
+      target.__tokuOpenSkills = false;
+      setSection("skills");
+    };
+    window.addEventListener("toku:open-skills", openSkills);
+    if (target.__tokuOpenSkills) openSkills();
+    return () => {
+      window.removeEventListener("toku:open-skills", openSkills);
+    };
+  }, []);
+
+  useEffect(() => {
     let alive = true;
     ipc
       .searchSettingsGet()

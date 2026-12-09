@@ -175,7 +175,7 @@ export function Composer() {
       .skillsList()
       .then((list) => {
         if (!alive) return;
-        setAvailableSkills(list.filter((skill) => skill.enabled));
+        setAvailableSkills(list);
         setSkillsError(null);
       })
       .catch((cause) => {
@@ -238,6 +238,14 @@ export function Composer() {
         ? activeSkills.filter((skillId) => skillId !== id)
         : [...activeSkills, id],
     );
+  };
+
+  const openSkillsSettings = () => {
+    setSkillsOpen(false);
+    const target = window as Window & { __tokuOpenSkills?: boolean };
+    target.__tokuOpenSkills = true;
+    window.dispatchEvent(new CustomEvent("toku:open-skills"));
+    useUi.setState({ view: "settings" });
   };
 
   const addFiles = async (files: File[]) => {
@@ -358,10 +366,6 @@ export function Composer() {
               <div className="px-2 py-2 text-[10.5px] text-[#F87171]">
                 {skillsError}
               </div>
-            ) : filteredSkills.length === 0 ? (
-              <div className="px-2 py-2 text-[10.5px] leading-relaxed text-ink-3">
-                {t("chat.skillsEmpty")}
-              </div>
             ) : (
               filteredSkills.map((skill) => (
                 <label
@@ -394,8 +398,18 @@ export function Composer() {
               {t("chat.skillsContextWarning", { n: contextPercent })}
             </div>
           ) : null}
-          <div className="border-t border-line px-2.5 py-1.5 text-[10px] text-ink-3">
-            {t("chat.skillsScope")}
+          <div className="flex items-center justify-between gap-2 border-t border-line px-2.5 py-1.5">
+            <span className="text-[10px] text-ink-3">
+              {t("chat.skillsScope")}
+            </span>
+            <button
+              type="button"
+              data-skills-configure
+              onClick={openSkillsSettings}
+              className="shrink-0 text-[10px] text-ink-3 transition-colors hover:text-ink"
+            >
+              {t("chat.skillsConfigure")}
+            </button>
           </div>
         </div>
       ) : null}
@@ -463,6 +477,7 @@ export function Composer() {
             }
           }}
           onFocus={() => {
+            setSkillsOpen(false);
             if (draft.trim()) setComposing(true);
           }}
           onBlur={() => setComposing(false)}

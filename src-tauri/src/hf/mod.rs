@@ -15,9 +15,13 @@ use crate::tuner::memory::gpu_budget;
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Runtime buffers and KV cache that llama.cpp needs on top of the weights.
-/// The catalog only knows the file size; the tuner refines this once the GGUF
-/// metadata is available.
+/// KV cache allowance for the catalog estimate. The catalog has no GGUF
+/// metadata yet, so a small fixed share is budgeted here; the tuner computes
+/// the exact cache once the model is downloaded.
+const KV_CACHE_ALLOWANCE: u64 = 512 << 20;
+/// llama.cpp runtime/workspace buffers on top of the weights. The catalog only
+/// knows the file size; the tuner refines this once the GGUF metadata is
+/// available.
 const RUNTIME_OVERHEAD: u64 = 512 << 20;
 /// Memory kept for the OS, the compositor and the app itself.
 const OS_RAM_RESERVE: u64 = 4 * crate::tuner::memory::GIB;
@@ -513,16 +517,28 @@ pub(crate) fn assess_repo(
         .into_iter()
         .map(|group| {
             let size = group.size_bytes;
-            let needed = percent(size, 106)
+            // The catalog cannot see GGUF metadata yet, so the honest estimate
+            // is the weight file, the optional projector, a small KV cache
+            // allowance and llama.cpp's runtime buffers. Count each component
+            // exactly once: VRAM + RAM must add up to `needed`, not double the
+            // weights, the KV cache or the context.
+            let needed = size
                 .saturating_add(projector_bytes)
+                .saturating_add(KV_CACHE_ALLOWANCE)
                 .saturating_add(RUNTIME_OVERHEAD);
             let (status, required_vram_bytes, required_ram_bytes) = if size == 0 {
                 (FitStatus::TooLarge, 0, 0)
             } else if needed <= vram {
-                (FitStatus::FitsVram, needed, RUNTIME_OVERHEAD)
+                // The whole footprint fits on the GPU; keep the runtime buffers
+                // in the RAM side of the estimate instead of adding them twice.
+                (
+                    FitStatus::FitsVram,
+                    needed.saturating_sub(RUNTIME_OVERHEAD),
+                    RUNTIME_OVERHEAD,
+                )
             } else if needed <= total {
-                // The rest of the weights and the KV cache live in RAM. Keep
-                // the whole VRAM budget resident only when the file needs it.
+                // The file is memory-mapped: the share that does not fit in
+                // VRAM is read from RAM, and the runtime buffers stay in RAM.
                 let vram_part = vram.min(needed.saturating_sub(RUNTIME_OVERHEAD));
                 let status = if moe && vram > 0 {
                     FitStatus::MoeOffload
@@ -531,10 +547,11 @@ pub(crate) fn assess_repo(
                 };
                 (status, vram_part, needed.saturating_sub(vram_part))
             } else {
+                let vram_part = vram.min(needed);
                 (
                     FitStatus::TooLarge,
-                    vram.min(needed),
-                    needed.saturating_sub(vram),
+                    vram_part,
+                    needed.saturating_sub(vram_part),
                 )
             };
             QuantEstimate {
@@ -1133,6 +1150,52 @@ mod tests {
     }
 
     #[test]
+    fn moe_estimates_stay_close_to_the_weight_size_on_eight_gigabytes() {
+        // Both quants fit an 8 GiB GPU + 32 GiB RAM machine through MoE
+        // offload. The old 6% multiplier plus the separately reported VRAM
+        // share made the estimate look several gigabytes larger than the file.
+        let files = files_from_raw(
+            r#"[
+                {"rfilename":"Qwen4-35B-A3B-IQ4_XS.gguf","size":21500000000},
+                {"rfilename":"Qwen4-35B-A3B-Q4_K_M.gguf","size":24500000000}
+            ]"#,
+        );
+        let report = assess_repo(
+            "AtomicChat/Qwen4-35B-A3B-GGUF",
+            &[],
+            &files,
+            &test_hardware(8, 32, false),
+            &Settings::default(),
+            None,
+        );
+        let overhead = KV_CACHE_ALLOWANCE + RUNTIME_OVERHEAD;
+        for (label, size) in [("IQ4_XS", 21_500_000_000u64), ("Q4_K_M", 24_500_000_000u64)] {
+            let quant = report
+                .quants
+                .iter()
+                .find(|quant| quant.label == label)
+                .unwrap();
+            assert_eq!(quant.status, FitStatus::MoeOffload, "{label}");
+            assert_eq!(quant.size_bytes, size, "{label}");
+            let estimated = quant.required_vram_bytes + quant.required_ram_bytes;
+            assert_eq!(
+                estimated,
+                size + overhead,
+                "{label}: VRAM + RAM must be the weight plus one small overhead"
+            );
+            assert!(
+                estimated - size <= 2 * GIB,
+                "{label}: {} bytes of phantom overhead",
+                estimated - size
+            );
+        }
+        assert_eq!(
+            report.recommended_quant_id.as_deref(),
+            Some("Qwen4-35B-A3B-Q4_K_M")
+        );
+    }
+
+    #[test]
     fn moe_detection_uses_config_and_name_patterns() {
         let files = files_from_raw(
             r#"[
@@ -1264,13 +1327,18 @@ mod tests {
         );
         let quant = &report.quants[0];
         assert_eq!(quant.status, FitStatus::FitsVram);
-        assert_eq!(quant.required_ram_bytes, 512 << 20);
+        assert_eq!(quant.required_ram_bytes, RUNTIME_OVERHEAD);
+        assert_eq!(
+            quant.required_vram_bytes + quant.required_ram_bytes,
+            quant.size_bytes + KV_CACHE_ALLOWANCE + RUNTIME_OVERHEAD,
+            "runtime buffers must be budgeted exactly once"
+        );
     }
 
     #[test]
     fn assessment_prefers_a_usable_quant_across_memory_profiles() {
         let raw = r#"[
-            {"rfilename":"Tiny-Q4_K.gguf","size":3221225472},
+            {"rfilename":"Tiny-Q4_K.gguf","size":3000000000},
             {"rfilename":"Tiny-Q5_K.gguf","size":7516192768},
             {"rfilename":"Tiny-BF16.gguf","size":21474836480},
             {"rfilename":"mmproj-BF16.gguf","size":10},

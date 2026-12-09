@@ -48,11 +48,21 @@ export function TokuIntro({ onDone }: { onDone: () => void }) {
 
     const measure = () => {
       const sceneRect = scene.getBoundingClientRect();
+      // The scene sits inside the app-wide uiScale transform, so client rects
+      // are in screen pixels while framer-motion animates in local pixels.
+      // Convert the offset (and the dot size) back to local space, otherwise
+      // the head lands off-center at any UI scale other than 1.
+      const scaleX = scene.offsetWidth ? sceneRect.width / scene.offsetWidth : 1;
+      const scaleY = scene.offsetHeight ? sceneRect.height / scene.offsetHeight : 1;
       const dotRect = anchor.getBoundingClientRect();
       setDot({
-        x: sceneRect.left + sceneRect.width / 2 - (dotRect.left + dotRect.width / 2),
-        y: sceneRect.top + sceneRect.height / 2 - (dotRect.top + dotRect.height / 2),
-        size: dotRect.width,
+        x:
+          (sceneRect.left + sceneRect.width / 2 - (dotRect.left + dotRect.width / 2)) /
+          scaleX,
+        y:
+          (sceneRect.top + sceneRect.height / 2 - (dotRect.top + dotRect.height / 2)) /
+          scaleY,
+        size: dotRect.width / scaleX,
       });
     };
     measure();

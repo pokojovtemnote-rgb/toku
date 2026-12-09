@@ -117,6 +117,12 @@ impl Db {
         Ok(())
     }
 
+    pub(crate) fn delete_message(&self, id: &str) -> AppResult<()> {
+        self.lock()?
+            .execute("DELETE FROM messages WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
     pub(crate) fn start_chat(
         &self,
         conversation_id: Option<&str>,
@@ -369,6 +375,19 @@ mod tests {
             )
             .unwrap();
         assert_eq!(rows, 0);
+    }
+
+    #[test]
+    fn delete_message_removes_only_the_requested_row() {
+        let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+        let (chat, user_id, assistant) = db.start_chat(None, &[turn("hello")]).unwrap();
+        db.delete_message(&assistant.id).unwrap();
+        let detail = db.chat(&chat.conversation_id).unwrap();
+        assert_eq!(detail.summary.message_count, 1);
+        assert_eq!(detail.messages.len(), 1);
+        assert_eq!(detail.messages[0].id, user_id);
+        db.delete_message(&assistant.id).unwrap();
+        assert_eq!(db.chat(&chat.conversation_id).unwrap().messages.len(), 1);
     }
 
     #[test]

@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use reqwest::{header::HeaderValue, Client, RequestBuilder, StatusCode, Url};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::error::{AppError, AppResult};
 
@@ -236,13 +237,43 @@ pub(crate) fn unreachable() -> AppError {
     )
 }
 
-pub(crate) fn status_error(status: StatusCode) -> AppError {
+fn clip_detail(detail: &str, limit: usize) -> String {
+    let mut clipped = detail.chars().take(limit).collect::<String>();
+    if detail.chars().count() > limit {
+        clipped.push('…');
+    }
+    clipped
+}
+
+fn error_detail(body: &str) -> Option<String> {
+    let detail = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|value| {
+            value
+                .pointer("/error/message")
+                .and_then(Value::as_str)
+                .or_else(|| value.get("error").and_then(Value::as_str))
+                .or_else(|| value.get("message").and_then(Value::as_str))
+                .or_else(|| value.get("detail").and_then(Value::as_str))
+                .map(str::to_owned)
+        })
+        .or_else(|| {
+            let text = body.split_whitespace().collect::<Vec<_>>().join(" ");
+            (!text.is_empty()).then_some(text)
+        })?;
+    Some(clip_detail(&detail, 300))
+}
+
+pub(crate) fn response_error(status: StatusCode, body: &str) -> AppError {
     if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
         return auth_error();
     }
+    let detail = error_detail(body)
+        .or_else(|| status.canonical_reason().map(str::to_owned))
+        .unwrap_or_else(|| "The endpoint rejected the request".into());
     AppError::new(
         "provider_response",
-        format!("The endpoint returned HTTP {}", status.as_u16()),
+        format!("HTTP {}: {detail}", status.as_u16()),
         status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS,
     )
 }
@@ -276,7 +307,12 @@ pub(crate) async fn test(
         });
     }
     if !status.is_success() {
-        return Err(status_error(status));
+        let detail = tokio::time::timeout(Duration::from_secs(20), response.text())
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default();
+        return Err(response_error(status, &detail));
     }
     let result: ModelsResponse = tokio::time::timeout(Duration::from_secs(20), response.json())
         .await
@@ -406,5 +442,42 @@ mod tests {
             .unwrap();
         assert!(!result.models.is_empty());
         assert!(result.warning.is_some());
+    }
+
+    #[test]
+    fn http_errors_surface_json_error_message() {
+        let error = response_error(
+            StatusCode::BAD_REQUEST,
+            r#"{"error":{"message":"Invalid value for 'tools'","type":"invalid_request_error"}}"#,
+        );
+        assert_eq!(error.code, "provider_response");
+        assert_eq!(error.message, "HTTP 400: Invalid value for 'tools'");
+        assert!(!error.retryable);
+    }
+
+    #[test]
+    fn http_errors_use_plain_text_when_json_has_no_message() {
+        let error = response_error(StatusCode::BAD_REQUEST, "upstream rejected the request");
+        assert_eq!(error.message, "HTTP 400: upstream rejected the request");
+    }
+
+    #[test]
+    fn http_errors_truncate_long_details() {
+        let body = "x".repeat(400);
+        let error = response_error(StatusCode::INTERNAL_SERVER_ERROR, &body);
+        assert!(error.message.starts_with("HTTP 500: xxx"));
+        assert!(error.message.ends_with('…'));
+        assert!(error.message.chars().count() <= 315);
+        assert!(error.retryable);
+    }
+
+    #[test]
+    fn http_auth_errors_do_not_echo_the_body() {
+        let error = response_error(
+            StatusCode::UNAUTHORIZED,
+            r#"{"error":{"message":"example-key"}}"#,
+        );
+        assert_eq!(error.code, "provider_auth");
+        assert!(!error.message.contains("example-key"));
     }
 }

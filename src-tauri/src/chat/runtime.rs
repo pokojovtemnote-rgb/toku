@@ -330,6 +330,69 @@ impl Generation {
     }
 }
 
+const WEB_INSTRUCTION_EN: &str = "When the user asks you to find or search for current facts, weather, photos, prices, or links, call the web_search tool first. Never invent URLs or sources: use only the results returned by web_search and web_fetch.";
+const WEB_INSTRUCTION_RU: &str = "Если пользователь просит найти или поискать актуальные факты, погоду, фотографии, цены или ссылки, сначала вызови инструмент web_search. Никогда не выдумывай URL и источники: используй только результаты web_search и web_fetch.";
+
+fn last_user(messages: &[ChatTurn]) -> Option<&ChatTurn> {
+    messages
+        .iter()
+        .rev()
+        .find(|turn| turn.role == ChatRole::User)
+}
+
+fn contains_cyrillic(text: &str) -> bool {
+    text.chars()
+        .any(|character| matches!(character, '\u{0400}'..='\u{04FF}'))
+}
+
+pub(super) fn web_instruction(messages: &[ChatTurn]) -> &'static str {
+    if last_user(messages).is_some_and(|turn| contains_cyrillic(&turn.content)) {
+        WEB_INSTRUCTION_RU
+    } else {
+        WEB_INSTRUCTION_EN
+    }
+}
+
+pub(super) fn wants_web_search(text: &str) -> bool {
+    const CYRILLIC: &[&str] = &[
+        "найд",
+        "найт",
+        "погугл",
+        "погод",
+        "фото",
+        "курс",
+        "поищ",
+        "поиск",
+        "ссылк",
+    ];
+    const ENGLISH: &[&str] = &["find", "search", "google", "weather", "price", "prices"];
+    text.to_lowercase()
+        .split(|character: char| !character.is_alphanumeric())
+        .any(|word| {
+            CYRILLIC.iter().any(|stem| word.starts_with(stem))
+                || (word.starts_with("цен") && !word.starts_with("цент"))
+                || ENGLISH.contains(&word)
+        })
+}
+
+fn has_web_tool(body: &Value) -> bool {
+    body["tools"].as_array().is_some_and(|tools| {
+        tools
+            .iter()
+            .any(|tool| tool["function"]["name"] == "web_search" || tool["name"] == "web_search")
+    })
+}
+
+fn empty_failure(message: &ChatMessage) -> bool {
+    message.content.is_empty()
+        && message.reasoning.as_deref().map_or(true, str::is_empty)
+        && message
+            .tool_steps
+            .as_ref()
+            .and_then(Value::as_array)
+            .map_or(true, Vec::is_empty)
+}
+
 enum Outcome {
     Completed,
     Aborted,
@@ -411,11 +474,25 @@ async fn run_generation(
     }
     let (result, user_message_id, mut message) =
         db.start_chat(req.conversation_id.as_deref(), &req.messages)?;
-    if let Some(prompt) = skill_prompt {
-        // The injected turn is wire-only: it is added after the visible history
-        // has been persisted so it can never appear in the conversation.
+    let mut injected = 0;
+    if req.tools.is_some_and(|tools| tools.web) {
+        let instruction = web_instruction(&req.messages);
         req.messages.insert(
-            0,
+            injected,
+            ChatTurn {
+                role: ChatRole::System,
+                content: instruction.into(),
+                reasoning: None,
+                attachments: Vec::new(),
+            },
+        );
+        injected += 1;
+    }
+    if let Some(prompt) = skill_prompt {
+        // Injected turns are wire-only: they are added after the visible
+        // history has been persisted so they can never appear in the conversation.
+        req.messages.insert(
+            injected,
             ChatTurn {
                 role: ChatRole::System,
                 content: prompt,
@@ -423,11 +500,17 @@ async fn run_generation(
                 attachments: Vec::new(),
             },
         );
+        injected += 1;
+    }
+    if injected > 0 {
         body = endpoint.payload(&req)?;
         if let Some(definitions) = dispatch.definitions(endpoint.protocol) {
             body["tools"] = definitions;
         }
     }
+    let allow_web_retry = req.tools.is_some_and(|tools| tools.web)
+        && endpoint.provider_id.is_none()
+        && last_user(&req.messages).is_some_and(|turn| wants_web_search(&turn.content));
     send(ChatEvent::Start {
         conversation_id: result.conversation_id.clone(),
         user_message_id,
@@ -441,6 +524,7 @@ async fn run_generation(
         body,
         job,
         dispatch,
+        allow_web_retry,
         &mut generation,
         &mut message,
         send,
@@ -457,6 +541,17 @@ async fn run_generation(
     generation.finalize(&mut message, start);
     message.model_label = Some(endpoint.model_label);
     message.provider_id = endpoint.provider_id;
+    let outcome = match outcome {
+        Outcome::Failed(error) => {
+            if empty_failure(&message) {
+                db.delete_message(&message.id)?;
+            } else {
+                db.finish_chat(&message)?;
+            }
+            return Err(error);
+        }
+        outcome => outcome,
+    };
     let conversation = db.finish_chat(&message)?;
     let ttft_ms = message.ttft_ms;
     let tok_per_sec = message.tok_per_sec;
@@ -488,21 +583,34 @@ async fn run_generation(
                 tok_per_sec,
             },
         )),
-        Outcome::Failed(error) => Err(error),
+        Outcome::Failed(_) => unreachable!("failed outcomes return early"),
     }
 }
 
+fn reset_output(message: &mut ChatMessage, content_start: usize, reasoning_start: usize) {
+    message.content.drain(..content_start);
+    if let Some(reasoning) = &mut message.reasoning {
+        reasoning.drain(..reasoning_start);
+        if reasoning.is_empty() {
+            message.reasoning = None;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn stream_steps(
     endpoint: &TargetEndpoint,
     mut body: Value,
     job: &ActiveStream,
     dispatch: &Dispatch<'_>,
+    allow_web_retry: bool,
     generation: &mut Generation,
     message: &mut ChatMessage,
     send: &impl Fn(ChatEvent),
 ) -> AppResult<()> {
     let token = &job.token;
     let mut total_calls = 0;
+    let mut forced_web = false;
     for step in 1..=MAX_STEPS {
         let content_start = message.content.len();
         let reasoning_start = message.reasoning.as_ref().map_or(0, String::len);
@@ -532,6 +640,14 @@ async fn stream_steps(
             }
         })
         .await?;
+        if forced_web {
+            // The forced choice applies to this request only; later turns must
+            // be free to answer normally after the tool result.
+            forced_web = false;
+            if let Some(object) = body.as_object_mut() {
+                object.remove("tool_choice");
+            }
+        }
         if token.is_cancelled() {
             return Ok(());
         }
@@ -548,15 +664,17 @@ async fn stream_steps(
             );
         }
         let Some((assistant, calls)) = round.history(endpoint.protocol)? else {
+            if step == 1 && allow_web_retry && has_web_tool(&body) {
+                // A local model answered a clear search request from memory.
+                // Discard that prose and give it one chance to use the web.
+                reset_output(message, content_start, reasoning_start);
+                body["tool_choice"] = json!({"type":"function","function":{"name":"web_search"}});
+                forced_web = true;
+                continue;
+            }
             // Tool-turn text may be useful while the response streams, but
             // only the final answer belongs in the conversation history.
-            message.content.drain(..content_start);
-            if let Some(reasoning) = &mut message.reasoning {
-                reasoning.drain(..reasoning_start);
-                if reasoning.is_empty() {
-                    message.reasoning = None;
-                }
-            }
+            reset_output(message, content_start, reasoning_start);
             return Ok(());
         };
         total_calls += calls.len();
@@ -691,4 +809,253 @@ async fn stream_steps(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use serde_json::json;
+    use tiny_http::{Request, Response, Server};
+
+    use super::*;
+    use crate::chat::ModelTarget;
+    use crate::tools::Toggles;
+
+    fn endpoint(base_url: String, local: bool) -> TargetEndpoint {
+        TargetEndpoint {
+            base_url,
+            protocol: ProviderProtocol::Openai,
+            preset: if local {
+                String::new()
+            } else {
+                "custom".into()
+            },
+            key: Some("example-key".into()),
+            model: "model".into(),
+            model_label: "Model".into(),
+            provider_id: (!local).then(|| "provider".into()),
+            supports_vision: false,
+        }
+    }
+
+    fn request(web: bool, content: &str) -> ChatStreamReq {
+        ChatStreamReq {
+            stream_id: "test-stream".into(),
+            conversation_id: None,
+            target: ModelTarget::Local {
+                model_id: "model".into(),
+                _model_name: "Model".into(),
+                _supports_vision: false,
+            },
+            messages: vec![ChatTurn {
+                role: ChatRole::User,
+                content: content.into(),
+                reasoning: None,
+                attachments: Vec::new(),
+            }],
+            temperature: None,
+            max_tokens: Some(512),
+            tools: web.then(|| Toggles {
+                web: true,
+                ..Default::default()
+            }),
+            skills: Vec::new(),
+        }
+    }
+
+    fn respond(request: Request, content: &str) {
+        let body = format!(
+            "data: {}\n\ndata: [DONE]\n\n",
+            json!({"choices":[{"delta":{"content":content},"finish_reason":"stop"}]})
+        );
+        request.respond(Response::from_string(body)).unwrap();
+    }
+
+    #[test]
+    fn web_search_intent_matches_search_keywords() {
+        for text in [
+            "find the weather in Paris",
+            "Search for current prices",
+            "google this for me",
+            "Найди погоду в Москве",
+            "погугли курс доллара",
+            "фото Байкала",
+            "цена на нефть",
+        ] {
+            assert!(wants_web_search(text), "{text}");
+        }
+        for text in [
+            "Explain Rust ownership",
+            "Напиши функцию сортировки",
+            "Profile this binary",
+            "centered layout",
+        ] {
+            assert!(!wants_web_search(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn web_instruction_follows_last_user_language() {
+        let turn = |role, content: &str| ChatTurn {
+            role,
+            content: content.into(),
+            reasoning: None,
+            attachments: Vec::new(),
+        };
+        let russian = [
+            turn(ChatRole::User, "Найди погоду"),
+            turn(ChatRole::Assistant, "ok"),
+        ];
+        let english = [
+            turn(ChatRole::User, "find the weather"),
+            turn(ChatRole::Assistant, "ok"),
+        ];
+        assert!(web_instruction(&russian).contains("Никогда не выдумывай"));
+        assert!(web_instruction(&english).contains("Never invent URLs"));
+    }
+
+    #[tokio::test]
+    async fn web_directive_is_injected_only_when_web_tools_are_enabled() {
+        for web in [true, false] {
+            let server = Server::http("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/v1", server.server_addr());
+            let (sender, receiver) = mpsc::channel();
+            let thread = std::thread::spawn(move || {
+                let mut request = server
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap();
+                let body: Value = serde_json::from_reader(request.as_reader()).unwrap();
+                sender.send(body).unwrap();
+                respond(request, "ok");
+            });
+            let db = Db::open(Path::new(":memory:")).unwrap();
+            let runtime = ChatRuntime::default();
+            run_stream(
+                &db,
+                request(web, "Hello there"),
+                endpoint(url, false),
+                runtime.start("test-stream", "main").unwrap(),
+                |_| true,
+            )
+            .await
+            .unwrap();
+            let body = receiver.recv().unwrap();
+            thread.join().unwrap();
+            let system = body["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|message| message["role"].as_str() == Some("system"))
+                .map(|message| message["content"].as_str().unwrap().to_owned());
+            if web {
+                assert!(system.unwrap().contains("web_search"));
+                let has_web = body["tools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|tool| tool["function"]["name"] == "web_search");
+                assert!(has_web);
+            } else {
+                assert!(system.is_none());
+                assert!(body.get("tools").is_none());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn http_error_reports_detail_and_removes_empty_assistant() {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", server.server_addr());
+        let thread = std::thread::spawn(move || {
+            let request = server
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap();
+            request
+                .respond(
+                    Response::from_string(r#"{"error":{"message":"Invalid value for 'tools'","type":"invalid_request_error"}}"#)
+                        .with_status_code(400),
+                )
+                .unwrap();
+        });
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let runtime = ChatRuntime::default();
+        let error = run_stream(
+            &db,
+            request(false, "hello"),
+            endpoint(url, false),
+            runtime.start("test-stream", "main").unwrap(),
+            |_| true,
+        )
+        .await
+        .err()
+        .unwrap();
+        thread.join().unwrap();
+        assert_eq!(error.message, "HTTP 400: Invalid value for 'tools'");
+        let chat = db.chats().unwrap().pop().unwrap();
+        assert_eq!(chat.message_count, 1);
+        let detail = db.chat(&chat.id).unwrap();
+        assert_eq!(detail.messages.len(), 1);
+        assert!(matches!(detail.messages[0].role, ChatRole::User));
+    }
+
+    #[tokio::test]
+    async fn local_search_intent_retries_once_with_forced_web_search() {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", server.server_addr());
+        let (sender, receiver) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            for index in 0..2 {
+                let mut request = server
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap();
+                let body: Value = serde_json::from_reader(request.as_reader()).unwrap();
+                sender.send((index, body)).unwrap();
+                respond(
+                    request,
+                    if index == 0 {
+                        "Погода неизвестна."
+                    } else {
+                        "В Москве солнечно."
+                    },
+                );
+            }
+        });
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let runtime = ChatRuntime::default();
+        let result = run_stream(
+            &db,
+            request(true, "Найди погоду в Москве"),
+            endpoint(url, true),
+            runtime.start("test-stream", "main").unwrap(),
+            |_| true,
+        )
+        .await
+        .unwrap();
+        let first = receiver.recv().unwrap();
+        let second = receiver.recv().unwrap();
+        thread.join().unwrap();
+        assert_eq!(first.0, 0);
+        assert!(first.1.get("tool_choice").is_none());
+        let has_web = first.1["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["function"]["name"] == "web_search");
+        assert!(has_web);
+        assert_eq!(second.0, 1);
+        assert_eq!(
+            second.1["tool_choice"],
+            json!({"type": "function", "function": {"name": "web_search"}})
+        );
+        assert_eq!(
+            db.chat(&result.conversation_id).unwrap().messages[1].content,
+            "В Москве солнечно."
+        );
+    }
 }
