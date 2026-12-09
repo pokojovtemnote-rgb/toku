@@ -1,3 +1,4 @@
+import { getActiveLocale, tr } from "@/i18n";
 import type { HfSearchResult, ModelFile } from "@/ipc/contracts";
 
 export interface QuantGroup {
@@ -16,16 +17,25 @@ export function displayPath(path: string): string {
   return path.replace(/^\\\\\?\\/, "");
 }
 
+/** One decimal, using the separator of the active locale. */
+function oneDecimal(value: number): string {
+  return new Intl.NumberFormat(getActiveLocale(), {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  }).format(value);
+}
+
 export function formatBytes(bytes: number): string {
-  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} ГБ`;
-  if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2)} МБ`;
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)} КБ`;
-  return `${bytes} Б`;
+  if (bytes >= 1024 ** 3) return `${oneDecimal(bytes / 1024 ** 3)} ${tr("common.gb")}`;
+  if (bytes >= 1024 ** 2)
+    return `${Math.round(bytes / 1024 ** 2)} ${tr("common.mb")}`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} ${tr("common.kb")}`;
+  return `${bytes} ${tr("common.bytes")}`;
 }
 
 export function compactCount(value: number): string {
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
+  if (value >= 1_000_000) return `${oneDecimal(value / 1_000_000)}${tr("models.compactM")}`;
+  if (value >= 1_000) return `${oneDecimal(value / 1_000)}${tr("models.compactK")}`;
   return String(value);
 }
 

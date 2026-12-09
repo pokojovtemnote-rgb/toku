@@ -8,6 +8,9 @@ import type {
   InstallProgress,
 } from "@/ipc/contracts";
 import { cn } from "@/lib/cn";
+import { useT, tr } from "@/i18n";
+import { localizeBackendError } from "@/i18n/backend";
+import type { ShellKey } from "@/i18n/shell";
 import { useUi } from "@/store/ui";
 
 const BACKEND_LABEL: Record<EngineBackend, string> = {
@@ -19,28 +22,28 @@ const BACKEND_LABEL: Record<EngineBackend, string> = {
   sycl: "SYCL",
 };
 
-const PHASE_LABEL: Record<InstallProgress["phase"], string> = {
-  resolve: "Подготовка",
-  download: "Скачивание",
-  verify: "Проверка SHA256",
-  extract: "Распаковка",
-  activate: "Установка",
-  done: "Готово",
-  failed: "Ошибка",
+const PHASE_LABEL: Record<InstallProgress["phase"], ShellKey> = {
+  resolve: "engine.phase.resolve",
+  download: "engine.phase.download",
+  verify: "engine.phase.verify",
+  extract: "engine.phase.extract",
+  activate: "engine.phase.activate",
+  done: "engine.phase.done",
+  failed: "engine.phase.failed",
 };
 
-const STATE_LABEL: Record<EngineStatus["state"], string> = {
-  notInstalled: "не установлен",
-  installed: "установлен",
-  starting: "запуск…",
-  ready: "готов",
-  stopping: "остановка…",
-  failed: "ошибка",
+const STATE_LABEL: Record<EngineStatus["state"], ShellKey> = {
+  notInstalled: "engine.state.notInstalled",
+  installed: "engine.state.installed",
+  starting: "engine.state.starting",
+  ready: "engine.state.ready",
+  stopping: "engine.state.stopping",
+  failed: "engine.state.failed",
 };
 
 function gib(bytes: number): string {
-  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} ГБ`;
-  return `${Math.round(bytes / 1024 ** 2)} МБ`;
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} ${tr("common.gb")}`;
+  return `${Math.round(bytes / 1024 ** 2)} ${tr("common.mb")}`;
 }
 
 function engineLabel(
@@ -55,23 +58,8 @@ function engineLabel(
   return BACKEND_LABEL[backend];
 }
 
-function stateDetail(status: EngineStatus): string {
-  if (status.state === "failed") return status.error ?? "Движок не запустился.";
-  if (status.state === "ready") {
-    const backend = engineLabel(status.backend, status.specId);
-    return `${backend} · порт ${status.port ?? "—"}${status.version ? ` · ${status.version}` : ""}`;
-  }
-  if (status.state === "installed") {
-    const backend = engineLabel(status.backend, status.specId);
-    return `${backend}${status.version ? ` · ${status.version}` : ""}`;
-  }
-  if (status.state === "notInstalled") {
-    return "Скачайте сборку llama-server под это железо.";
-  }
-  return status.modelId ?? "";
-}
-
 export function EnginePanel() {
+  const t = useT();
   const specs = useUi((s) => s.engineSpecs);
   const status = useUi((s) => s.engineStatus);
   const progress = useUi((s) => s.engineProgress);
@@ -83,6 +71,24 @@ export function EnginePanel() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [activeSpec, setActiveSpec] = useState<string | null>(null);
+
+  const stateDetail = (next: EngineStatus): string => {
+    if (next.state === "failed") {
+      return localizeBackendError(next.error) ?? t("engine.startFailed");
+    }
+    if (next.state === "ready") {
+      const backend = engineLabel(next.backend, next.specId);
+      return `${backend} · ${t("engine.readyDetail", { port: next.port ?? "—" })}${next.version ? ` · ${next.version}` : ""}`;
+    }
+    if (next.state === "installed") {
+      const backend = engineLabel(next.backend, next.specId);
+      return `${backend}${next.version ? ` · ${next.version}` : ""}`;
+    }
+    if (next.state === "notInstalled") {
+      return t("engine.downloadHint");
+    }
+    return next.modelId ?? "";
+  };
 
   const refresh = useCallback(async () => {
     const [nextSpecs, nextStatus] = await Promise.all([
@@ -155,7 +161,7 @@ export function EnginePanel() {
     <div data-engine-panel>
       <div className="flex items-center justify-between gap-6 border-b border-line py-3">
         <div className="min-w-0">
-          <div className="text-[12.5px] text-ink">Состояние</div>
+          <div className="text-[12.5px] text-ink">{t("engine.status")}</div>
           <div className="mt-0.5 truncate text-[11.5px] text-ink-3">
             {stateDetail(status)}
           </div>
@@ -172,7 +178,7 @@ export function EnginePanel() {
             )}
           />
           <span className="font-mono text-[11px] text-ink-2">
-            {STATE_LABEL[status.state]}
+            {t(STATE_LABEL[status.state])}
           </span>
           {canStop ? (
             <button
@@ -181,7 +187,7 @@ export function EnginePanel() {
               disabled={busy}
               className="h-6 rounded border border-line px-2 text-[11px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink disabled:opacity-50"
             >
-              Остановить
+              {t("engine.stop")}
             </button>
           ) : null}
         </div>
@@ -191,7 +197,7 @@ export function EnginePanel() {
         <div className="border-b border-line py-3">
           <div className="flex items-baseline justify-between gap-4">
             <span className="truncate text-[11.5px] text-ink-2">
-              {PHASE_LABEL[progress.phase]}
+              {t(PHASE_LABEL[progress.phase])}
               {progress.asset ? ` · ${progress.asset}` : ""}
             </span>
             <span className="shrink-0 font-mono text-[10.5px] text-ink-3">
@@ -206,8 +212,11 @@ export function EnginePanel() {
           </div>
           <div className="mt-1.5 font-mono text-[10.5px] text-ink-3">
             {progress.total > 0
-              ? `${gib(progress.received)} из ${gib(progress.total)}`
-              : (progress.message ?? "Проверяем сборку…")}
+              ? t("engine.progressOf", {
+                  received: gib(progress.received),
+                  total: gib(progress.total),
+                })
+              : (localizeBackendError(progress.message) ?? t("engine.verifying"))}
           </div>
         </div>
       ) : null}
@@ -218,12 +227,10 @@ export function EnginePanel() {
         </div>
       ) : null}
 
-      <div className="pt-3 text-[11px] text-ink-3">Сборки</div>
+      <div className="pt-3 text-[11px] text-ink-3">{t("engine.builds")}</div>
       {specs.length === 0 ? (
         <div className="border-b border-line py-3 text-[11.5px] text-ink-3">
-          {isTauri()
-            ? "Нет сборок для этой платформы."
-            : "Установка движка доступна в приложении Toku."}
+          {isTauri() ? t("engine.noBuilds") : t("engine.desktopOnly")}
         </div>
       ) : (
         specs.map((spec) => (
@@ -238,16 +245,20 @@ export function EnginePanel() {
                 </span>
                 {spec.recommended ? (
                   <span className="rounded border border-line px-1.5 py-px text-[10px] text-ink-3">
-                    рекомендуется
+                    {t("common.recommended")}
                   </span>
                 ) : null}
                 {spec.installed ? (
-                  <span className="text-[10.5px] text-accent">установлен</span>
+                  <span className="text-[10.5px] text-accent">
+                    {t("engine.state.installed")}
+                  </span>
                 ) : null}
               </div>
               <div className="mt-0.5 font-mono text-[10.5px] text-ink-3">
                 {gib(spec.sizeBytes)}
-                {spec.minDriver ? ` · драйвер ${spec.minDriver}+` : ""}
+                {spec.minDriver
+                  ? ` · ${t("engine.driver", { version: spec.minDriver })}`
+                  : ""}
               </div>
             </div>
             <button
@@ -262,7 +273,11 @@ export function EnginePanel() {
                 "disabled:cursor-default disabled:opacity-60",
               )}
             >
-              {spec.installed ? "Готово" : activeSpec === spec.id ? "…" : "Скачать"}
+              {spec.installed
+                ? t("common.done")
+                : activeSpec === spec.id
+                  ? "…"
+                  : t("engine.download")}
             </button>
           </div>
         ))

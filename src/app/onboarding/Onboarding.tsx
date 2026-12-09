@@ -10,16 +10,18 @@ import type {
 } from "@/ipc/contracts";
 import { cn } from "@/lib/cn";
 import { spring } from "@/lib/motion";
+import { useT } from "@/i18n";
+import type { OnboardingKey } from "@/i18n/onboarding";
 import { useUi } from "@/store/ui";
 import { formatBytes, quantGroups } from "@/app/models/format";
 import { ModelBrandIcon } from "@/app/models/ModelBrandIcon";
 import { TokuIntro } from "./TokuIntro";
 
-const STATUS_LABEL: Record<RecommendedModel["status"], string> = {
-  fits_vram: "влезает в VRAM",
-  moe_offload: "MoE-оффлоад",
-  partial_ram: "часть в RAM",
-  too_large: "нужно больше памяти",
+const STATUS_LABEL: Record<RecommendedModel["status"], OnboardingKey> = {
+  fits_vram: "onboarding.status.fitsVram",
+  moe_offload: "onboarding.status.moeOffload",
+  partial_ram: "onboarding.status.partialRam",
+  too_large: "onboarding.status.tooLarge",
 };
 
 function engineLabel(spec: EngineSpecView): string {
@@ -53,6 +55,7 @@ export function Onboarding() {
   const [modelDownload, setModelDownload] = useState<{ repo: string; percent: number } | null>(null);
   const [hardwareError, setHardwareError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const t = useT();
 
   useEffect(() => {
     if (!isTauri() || useUi.getState().models.length) return;
@@ -153,7 +156,7 @@ export function Onboarding() {
       return;
     }
     if (!item.quantId) {
-      setError("Для этой модели нет подходящего кванта.");
+      setError(t("onboarding.noQuant"));
       return;
     }
 
@@ -164,7 +167,7 @@ export function Onboarding() {
       if (!group || !group.files.every((file, index) =>
         (file.splitCount ?? 1) === group.files.length && (file.splitIndex ?? 1) === index + 1
       )) {
-        throw new Error("В репозитории не найден полный набор файлов рекомендованного кванта.");
+        throw new Error(t("onboarding.incompleteQuant"));
       }
 
       const model = await ipc.downloadModel({
@@ -219,7 +222,7 @@ export function Onboarding() {
           onClick={finish}
           className="text-[11.5px] text-ink-3 transition-colors hover:text-ink-2"
         >
-          Пропустить
+          {t("onboarding.skip")}
         </button>
       </div>
 
@@ -254,36 +257,44 @@ export function Onboarding() {
               >
                 <h1 className="text-center text-[16px] font-medium tracking-[-0.02em] text-ink">
                   {hardware
-                    ? "Вот что у тебя внутри."
-                    : "Привет, я Toku. Смотрю твоё железо…"}
+                    ? t("onboarding.hardwareReadyTitle")
+                    : t("onboarding.detectingTitle")}
                 </h1>
                 <p className="mt-1.5 text-center text-[12px] text-ink-3">
-                  Всё считается локально. Ничего не уходит в облако.
+                  {t("onboarding.localNote")}
                 </p>
 
                 <div className="mt-6 rounded-lg border border-line">
                   <Fact
-                    label="Процессор"
-                    value={hardware?.cpuName ?? "определяем…"}
+                    label={t("onboarding.cpu")}
+                    value={hardware?.cpuName ?? t("onboarding.detecting")}
                     note={
                       hardware
-                        ? `${hardware.cpuPhysicalCores} ядер · ${hardware.cpuLogicalCores} потоков`
+                        ? t("onboarding.coresThreads", {
+                            cores: hardware.cpuPhysicalCores,
+                            threads: hardware.cpuLogicalCores,
+                          })
                         : undefined
                     }
                   />
                   <Fact
-                    label="Графика"
-                    value={gpu?.name ?? (hardware ? "Без дискретной GPU" : "определяем…")}
+                    label={t("onboarding.gpu")}
+                    value={
+                      gpu?.name ??
+                      (hardware ? t("onboarding.noDiscreteGpu") : t("onboarding.detecting"))
+                    }
                     note={gpu ? `${formatBytes(gpu.totalBytes ?? 0)} · ${backend}` : backend}
                   />
                   <Fact
-                    label="Память"
+                    label={t("onboarding.memory")}
                     value={
-                      hardware ? formatBytes(hardware.ramTotalBytes) : "определяем…"
+                      hardware ? formatBytes(hardware.ramTotalBytes) : t("onboarding.detecting")
                     }
                     note={
                       hardware
-                        ? `${formatBytes(hardware.ramAvailableBytes)} свободно`
+                        ? t("onboarding.freeRam", {
+                            size: formatBytes(hardware.ramAvailableBytes),
+                          })
                         : undefined
                     }
                     last
@@ -302,7 +313,7 @@ export function Onboarding() {
                   onClick={() => setStep(1)}
                   className="mt-6 flex h-9 w-full items-center justify-center gap-1.5 rounded-md bg-accent text-[12.5px] font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-40"
                 >
-                  {hardware ? "Дальше" : "Определяем…"}
+                  {hardware ? t("common.next") : t("onboarding.detecting")}
                   {hardware ? <ArrowRight size={13} /> : null}
                 </button>
               </motion.div>
@@ -316,12 +327,12 @@ export function Onboarding() {
                 className="mt-6"
               >
                 <h1 className="text-center text-[16px] font-medium tracking-[-0.02em] text-ink">
-                  {engineReady ? "Движок уже готов." : "Один клик до запуска."}
+                  {engineReady ? t("onboarding.engineReadyTitle") : t("onboarding.engineInstallTitle")}
                 </h1>
                 <p className="mt-1.5 text-center text-[12px] text-ink-3">
                   {engineReady
-                    ? "Выбери первую модель или подключи свой GGUF."
-                    : "Toku скачает сборку llama-server под твоё железо."}
+                    ? t("onboarding.engineReadyNote")
+                    : t("onboarding.engineInstallNote")}
                 </p>
 
                 {!engineReady ? (
@@ -329,7 +340,7 @@ export function Onboarding() {
                     <div className="flex items-center justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-[12px] text-ink">
-                          {spec ? engineLabel(spec) : "Сборка"}
+                          {spec ? engineLabel(spec) : t("onboarding.build")}
                         </div>
                         <div className="mt-0.5 font-mono text-[10.5px] text-ink-3">
                           {spec ? formatBytes(spec.sizeBytes) : "—"}
@@ -341,7 +352,7 @@ export function Onboarding() {
                         disabled={!spec || installing}
                         className="h-7 shrink-0 rounded border border-line px-2.5 text-[11.5px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink disabled:opacity-50"
                       >
-                        {installing ? "Установка…" : "Установить"}
+                        {installing ? t("onboarding.installing") : t("onboarding.install")}
                       </button>
                     </div>
                     {engineProgress ? (
@@ -356,8 +367,10 @@ export function Onboarding() {
                         </div>
                         <div className="mt-1 flex justify-between font-mono text-[10px] text-ink-3">
                           <span>
-                            {formatBytes(engineProgress.received)} из{" "}
-                            {formatBytes(engineProgress.total)}
+                            {t("onboarding.bytesOf", {
+                              received: formatBytes(engineProgress.received),
+                              total: formatBytes(engineProgress.total),
+                            })}
                           </span>
                           <span>{engineProgress.percent.toFixed(0)}%</span>
                         </div>
@@ -394,13 +407,13 @@ export function Onboarding() {
                             </span>
                           ) : null}
                           <span className="mt-0.5 block text-[10px] leading-[1.3] text-ink-3">
-                            {installed ? "Установлена" : `${formatBytes(item.sizeBytes)} · ${STATUS_LABEL[item.status]}`}
+                            {installed ? t("onboarding.installedModel") : `${formatBytes(item.sizeBytes)} · ${t(STATUS_LABEL[item.status])}`}
                           </span>
                           {progress ? (
                             <span
                               data-onboarding-progress
                               role="progressbar"
-                              aria-label={`Загрузка ${item.name}`}
+                              aria-label={t("onboarding.downloading", { name: item.name })}
                               aria-valuenow={Math.round(progress.percent)}
                               className="mt-1.5 block text-[10px] text-ink-2"
                             >
@@ -426,14 +439,14 @@ export function Onboarding() {
                     className="flex h-8 items-center gap-1.5 rounded border border-line px-2.5 text-[11.5px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink"
                   >
                     <FolderOpen size={12} />
-                    Подключить свой GGUF
+                    {t("onboarding.importGguf")}
                   </button>
                   <button
                     type="button"
                     onClick={finish}
                     className="flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-[12px] font-medium text-white transition-colors hover:bg-accent-hover"
                   >
-                    Открыть Toku
+                    {t("onboarding.openToku")}
                     <ArrowRight size={13} />
                   </button>
                 </div>
@@ -442,7 +455,7 @@ export function Onboarding() {
                 ) : null}
                 {models.length > 0 ? (
                   <div className="mt-2 text-[10.5px] text-ink-3">
-                    В библиотеке: {models.length}
+                    {t("onboarding.libraryCount", { n: models.length })}
                   </div>
                 ) : null}
               </motion.div>
@@ -466,7 +479,7 @@ export function Onboarding() {
       {installing ? (
         <div className="pointer-events-none fixed bottom-4 right-4 flex items-center gap-2 rounded border border-line bg-surface-1 px-2.5 py-1.5 text-[10.5px] text-ink-3">
           <Loader2 size={11} className="animate-spin" />
-          Устанавливаем движок
+          {t("onboarding.installingEngine")}
         </div>
       ) : null}
     </div>

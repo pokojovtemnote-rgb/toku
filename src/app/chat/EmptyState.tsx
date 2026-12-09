@@ -3,6 +3,7 @@ import { motion, useReducedMotion } from "framer-motion";
 import { useModelName } from "@/app/models/useModelName";
 import { CompanionSlot } from "@/components/CompanionSlot";
 import type { CompanionState } from "@/components/TokuCompanion";
+import { useT } from "@/i18n";
 import { useUi } from "@/store/ui";
 
 const FLIGHT = { type: "spring" as const, stiffness: 260, damping: 28, mass: 0.9 };
@@ -15,6 +16,7 @@ export function EmptyState() {
   const setView = useUi((s) => s.setView);
   const name = useModelName();
   const reduced = useReducedMotion();
+  const t = useT();
   const anyTool = Object.values(tools).some(Boolean);
   const state: CompanionState = visionActive
     ? "vision"
@@ -71,10 +73,10 @@ export function EmptyState() {
             }`}
           />
           <span className="max-w-[240px] truncate">
-            {name ?? "Модель не выбрана"}
+            {name ?? t("chat.noModel")}
           </span>
           <span className="mx-0.5 h-3 w-px bg-line" />
-          <span className="text-ink-3">{name ? "Сменить" : "Открыть каталог"}</span>
+          <span className="text-ink-3">{name ? t("chat.changeModel") : t("chat.openCatalog")}</span>
           <ArrowRight size={12} strokeWidth={1.8} className="text-ink-3" />
         </button>
       </div>

@@ -7,29 +7,32 @@ import { McpSettings } from "@/features/mcp/McpSettings";
 import { ProviderCatalog } from "@/features/providers/ProviderCatalog";
 import { ipc, toAppError } from "@/ipc/client";
 import type { AppInfo, Settings, UiScale } from "@/ipc/contracts";
+import { detectLocale, useT } from "@/i18n";
+import type { TKey } from "@/i18n";
+import { APP_VERSION } from "@/lib/appVersion";
 import { cn } from "@/lib/cn";
 import { spring } from "@/lib/motion";
 import { useUi } from "@/store/ui";
 
 const CONTEXT_OPTIONS: Array<number | null> = [null, 4096, 8192, 16384, 32768, 65536];
 
-const BACKENDS = [
-  { value: "", label: "Авто" },
+const BACKENDS: Array<{ value: string; label?: string; labelKey?: TKey }> = [
+  { value: "", labelKey: "common.auto" },
   { value: "cuda", label: "CUDA" },
   { value: "vulkan", label: "Vulkan" },
   { value: "metal", label: "Metal" },
   { value: "cpu", label: "CPU" },
 ];
 
-const SEARCH_PROVIDERS = [
+const SEARCH_PROVIDERS: Array<{ value: string; label?: string; labelKey?: TKey }> = [
   { value: "duckduckgo", label: "DuckDuckGo" },
-  { value: "searxng", label: "SearXNG (свой инстанс)" },
+  { value: "searxng", labelKey: "settings.searchProvider.searxng" },
 ];
 
-const UI_SCALES: Array<{ value: UiScale; label: string }> = [
-  { value: "compact", label: "Компактный (92%)" },
-  { value: "normal", label: "Обычный (100%)" },
-  { value: "large", label: "Крупный (112%)" },
+const UI_SCALES: Array<{ value: UiScale; labelKey: TKey }> = [
+  { value: "compact", labelKey: "settings.uiScale.compact" },
+  { value: "normal", labelKey: "settings.uiScale.normal" },
+  { value: "large", labelKey: "settings.uiScale.large" },
 ];
 
 function Row({
@@ -71,6 +74,20 @@ export function SettingsView() {
   const settings = useUi((s) => s.settings);
   const setSettings = useUi((s) => s.setSettings);
   const hardware = useUi((s) => s.hardware);
+  const language = useUi((s) => s.settings.language) ?? detectLocale();
+  const t = useT();
+  const backendOptions = BACKENDS.map((item) => ({
+    value: item.value,
+    label: item.labelKey ? t(item.labelKey) : (item.label ?? item.value),
+  }));
+  const searchProviderOptions = SEARCH_PROVIDERS.map((item) => ({
+    value: item.value,
+    label: item.labelKey ? t(item.labelKey) : (item.label ?? item.value),
+  }));
+  const scaleOptions = UI_SCALES.map((item) => ({
+    value: item.value,
+    label: t(item.labelKey),
+  }));
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [token, setToken] = useState("");
   const [tokenSaved, setTokenSaved] = useState(false);
@@ -130,7 +147,7 @@ export function SettingsView() {
   const saveToken = async () => {
     const value = token.trim();
     if (!value) {
-      setTokenError("Введите токен Hugging Face.");
+      setTokenError(t("settings.hf.emptyError"));
       return;
     }
     try {
@@ -168,13 +185,42 @@ export function SettingsView() {
     <div className="h-full overflow-y-auto">
       <div className="max-w-[840px] px-6 py-6">
         <h1 className="text-[15px] font-medium tracking-[-0.01em] text-ink">
-          Настройки
+          {t("settings.title")}
         </h1>
 
-        <Section title="Модель">
+        <Section title={t("settings.section.general")}>
           <Row
-            title="Окно контекста"
-            description="В режиме Авто подбирается безопасно под свободную память и модель."
+            title={t("settings.language.title")}
+            description={t("settings.language.desc")}
+          >
+            <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface-1 p-0.5">
+              {(["en", "ru"] as const).map((value) => {
+                const active = language === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => save({ language: value })}
+                    aria-pressed={active}
+                    className={cn(
+                      "rounded px-2.5 py-1 text-[11.5px] transition-colors",
+                      active ? "bg-ink text-bg" : "text-ink-3 hover:text-ink-2",
+                    )}
+                  >
+                    {value === "en"
+                      ? t("settings.language.english")
+                      : t("settings.language.russian")}
+                  </button>
+                );
+              })}
+            </div>
+          </Row>
+        </Section>
+
+        <Section title={t("settings.section.model")}>
+          <Row
+            title={t("settings.ctx.title")}
+            description={t("settings.ctx.desc")}
           >
             <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface-1 p-0.5">
               {CONTEXT_OPTIONS.map((value) => {
@@ -198,7 +244,7 @@ export function SettingsView() {
                       />
                     ) : null}
                     <span className="relative">
-                      {value === null ? "Авто" : `${value / 1024}K`}
+                      {value === null ? t("common.auto") : `${value / 1024}K`}
                     </span>
                   </button>
                 );
@@ -207,45 +253,46 @@ export function SettingsView() {
           </Row>
 
           <Row
-            title="Бэкенд"
-            description="Авто выбирает ускорение при первом запуске движка."
+            title={t("settings.backend.title")}
+            description={t("settings.backend.desc")}
           >
             <Select
               value={settings.preferredBackend ?? ""}
-              options={BACKENDS}
+              options={backendOptions}
               onChange={(value) => save({ preferredBackend: value || null })}
-              label="Бэкенд"
+              label={t("settings.backend.title")}
               className="w-[132px]"
             />
           </Row>
         </Section>
 
-        <Section title="Поиск">
+        <Section title={t("settings.section.search")}>
           <Row
-            title="Провайдер"
-            description="Используется инструментом Web в чате."
+            title={t("settings.searchProvider.title")}
+            description={t("settings.searchProvider.desc")}
           >
             <Select
               value={settings.webProvider ?? "duckduckgo"}
-              options={SEARCH_PROVIDERS}
+              options={searchProviderOptions}
               onChange={(value) => save({ webProvider: value })}
-              label="Провайдер поиска"
+              label={t("settings.searchProvider.label")}
               className="w-[178px]"
             />
           </Row>
           {settings.webProvider === "searxng" ? (
             <div className="border-b border-line py-3">
-              <div className="text-[12.5px] text-ink">URL SearXNG</div>
+              <div className="text-[12.5px] text-ink">
+                {t("settings.searxng.title")}
+              </div>
               <div className="mt-0.5 text-[11.5px] leading-relaxed text-ink-3">
-                Публичный инстанс с JSON API. Локальные и приватные адреса
-                блокируются защитой от SSRF.
+                {t("settings.searxng.desc")}
               </div>
               <div className="mt-2 flex items-center gap-1.5">
                 <input
                   value={searxngUrl}
                   spellCheck={false}
                   placeholder="https://searx.example.com"
-                  aria-label="URL SearXNG"
+                  aria-label={t("settings.searxng.title")}
                   onChange={(event) => {
                     setSearxngUrl(event.target.value);
                     setSearchSaved(false);
@@ -257,7 +304,7 @@ export function SettingsView() {
                   onClick={() => void saveSearch()}
                   className="h-7 rounded border border-line px-2 text-[11px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink"
                 >
-                  {searchSaved ? "Сохранено" : "Сохранить"}
+                  {searchSaved ? t("common.saved") : t("common.save")}
                 </button>
               </div>
               {searchError ? (
@@ -267,23 +314,23 @@ export function SettingsView() {
           ) : null}
         </Section>
 
-        <Section title="API и провайдеры">
+        <Section title={t("settings.section.providers")}>
           <ProviderCatalog />
         </Section>
 
-        <Section title="MCP">
+        <Section title={t("settings.section.mcp")}>
           <McpSettings />
         </Section>
 
-        <Section title="Hugging Face">
+        <Section title={t("settings.section.hf")}>
           <div className="border-b border-line py-3">
             <div className="flex items-center justify-between gap-6">
               <div className="min-w-0">
-                <div className="text-[12.5px] text-ink">Токен</div>
+                <div className="text-[12.5px] text-ink">
+                  {t("settings.hf.title")}
+                </div>
                 <div className="mt-0.5 text-[11.5px] leading-relaxed text-ink-3">
-                  Для gated-репозиториев. Хранится в системном хранилище ОС
-                  (Windows Credential Manager / macOS Keychain / Linux Secret
-                  Service), не в SQLite.
+                  {t("settings.hf.desc")}
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
@@ -292,8 +339,12 @@ export function SettingsView() {
                   value={token}
                   autoComplete="off"
                   spellCheck={false}
-                  placeholder={tokenSaved ? "Токен сохранён" : "hf_…"}
-                  aria-label="Токен Hugging Face"
+                  placeholder={
+                    tokenSaved
+                      ? t("settings.hf.savedPlaceholder")
+                      : "hf_…"
+                  }
+                  aria-label={t("settings.hf.aria")}
                   onChange={(event) => setToken(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") {
@@ -307,7 +358,7 @@ export function SettingsView() {
                   onClick={() => void saveToken()}
                   className="h-7 rounded border border-line px-2 text-[11px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink"
                 >
-                  Сохранить
+                  {t("common.save")}
                 </button>
                 {tokenSaved ? (
                   <button
@@ -315,7 +366,7 @@ export function SettingsView() {
                     onClick={() => void removeToken()}
                     className="h-7 rounded px-2 text-[11px] text-ink-3 transition-colors hover:bg-surface-3 hover:text-ink"
                   >
-                    Удалить
+                    {t("common.delete")}
                   </button>
                 ) : null}
               </div>
@@ -326,13 +377,13 @@ export function SettingsView() {
           </div>
         </Section>
 
-        <Section title="Интерфейс">
+        <Section title={t("settings.section.interface")}>
           <Row
-            title="Масштаб интерфейса"
-            description="Размер всего интерфейса на FullHD и 2K экранах."
+            title={t("settings.uiScale.title")}
+            description={t("settings.uiScale.desc")}
           >
             <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface-1 p-0.5">
-              {UI_SCALES.map((option) => {
+              {scaleOptions.map((option) => {
                 const active = (settings.uiScale ?? "normal") === option.value;
                 return (
                   <button
@@ -360,38 +411,40 @@ export function SettingsView() {
           </Row>
         </Section>
 
-        <Section title="Знакомство">
+        <Section title={t("settings.section.onboarding")}>
           <Row
-            title="Приветствие при запуске"
-            description="Скан железа, выбор компаньона и первые шаги."
+            title={t("settings.onboarding.title")}
+            description={t("settings.onboarding.desc")}
           >
             <button
               type="button"
               onClick={() => save({ onboardingCompleted: false })}
               className="h-7 rounded border border-line px-2.5 text-[11.5px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink"
             >
-              Показать
+              {t("settings.onboarding.show")}
             </button>
           </Row>
         </Section>
 
-        <Section title="Компьютер">
+        <Section title={t("settings.section.hardware")}>
           <HardwarePanel report={hardware} />
         </Section>
 
-        <Section title="Движок">
+        <Section title={t("settings.section.engine")}>
           <EnginePanel />
         </Section>
 
-        <Section title="О приложении">
+        <Section title={t("settings.section.about")}>
           <div className="flex items-center justify-between gap-6 border-b border-line py-3">
-            <span className="text-[12.5px] text-ink">Версия</span>
+            <span className="text-[12.5px] text-ink">{t("common.version")}</span>
             <span className="font-mono text-[11.5px] text-ink-2">
-              {info?.version ?? "0.1.0"}
+              {info?.version ?? APP_VERSION}
             </span>
           </div>
           <div className="flex items-center justify-between gap-6 border-b border-line py-3">
-            <span className="text-[12.5px] text-ink">Платформа</span>
+            <span className="text-[12.5px] text-ink">
+              {t("settings.about.platform")}
+            </span>
             <span className="font-mono text-[11.5px] text-ink-2">
               {info?.platform ?? "—"}
             </span>

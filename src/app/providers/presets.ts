@@ -17,15 +17,17 @@ import {
 } from "@lobehub/icons";
 import { Plug } from "lucide-react";
 import type { ProviderProtocol } from "@/ipc/contracts";
+import type { SettingsKey } from "@/i18n/settings";
 
 export interface ProviderPreset {
   id: string;
   name: string;
+  labelKey?: SettingsKey;
+  descriptionKey?: SettingsKey;
   baseUrl: string;
   protocol: ProviderProtocol;
   icon: ComponentType<{ size?: number; className?: string }>;
   keyless?: boolean;
-  note?: string;
 }
 
 export const PROVIDER_PRESETS: ProviderPreset[] = [
@@ -127,16 +129,17 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     protocol: "openai",
     icon: Ollama,
     keyless: true,
-    note: "Локальный сервер Ollama на этой машине.",
+    descriptionKey: "providers.preset.ollamaNote",
   },
   {
     id: "custom",
-    name: "Свой OpenAI-compatible",
+    name: "OpenAI-compatible",
+    labelKey: "providers.preset.custom",
     baseUrl: "",
     protocol: "openai",
     icon: Plug,
     keyless: true,
-    note: "vLLM, LM Studio, локальный сервер или любой новый API.",
+    descriptionKey: "providers.preset.customNote",
   },
 ];
 

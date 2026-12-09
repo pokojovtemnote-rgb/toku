@@ -6,6 +6,7 @@ import {
   useSpring,
 } from "framer-motion";
 import { cn } from "@/lib/cn";
+import { useT } from "@/i18n";
 
 export type CompanionState =
   | "idle"
@@ -48,6 +49,7 @@ export function TokuCompanion({
   className,
 }: TokuCompanionProps) {
   const reduced = useReducedMotion();
+  const t = useT();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [hovered, setHovered] = useState(false);
   const [blinking, setBlinking] = useState(false);
@@ -151,7 +153,7 @@ export function TokuCompanion({
     <motion.button
       ref={buttonRef}
       type="button"
-      aria-label="Компаньон Toku"
+      aria-label={t("chat.companion")}
       data-companion
       data-state={visual}
       onClick={wink}

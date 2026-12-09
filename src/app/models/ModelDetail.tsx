@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertCircle, Play, Square } from "lucide-react";
+import { useT } from "@/i18n";
+import { localizePlanReason } from "@/i18n/backend";
 import { ipc, toAppError } from "@/ipc/client";
 import type { LaunchPlan, LocalModel } from "@/ipc/contracts";
 import { cn } from "@/lib/cn";
@@ -39,6 +41,7 @@ export function ModelDetail({
   model: LocalModel;
   onDeleted: () => void;
 }) {
+  const t = useT();
   const engine = useUi((s) => s.engineStatus);
   const setEngineStatus = useUi((s) => s.setEngineStatus);
   const [plan, setPlan] = useState<LaunchPlan | null>(null);
@@ -74,7 +77,7 @@ export function ModelDetail({
       const failure = toAppError(cause);
       setError(
         failure.code === "engine_busy"
-          ? `${failure.message} Остановите текущий движок.`
+          ? `${failure.message} ${t("models.errEngineBusyHint")}`
           : failure.message,
       );
     } finally {
@@ -116,7 +119,7 @@ export function ModelDetail({
           {meta.splitCount && meta.splitCount > 1 ? (
             <>
               <span>·</span>
-              <span>{meta.splitCount} части</span>
+              <span>{t("models.parts", { n: meta.splitCount })}</span>
             </>
           ) : null}
         </div>
@@ -140,7 +143,7 @@ export function ModelDetail({
             ) : (
               <Play size={11} strokeWidth={2.2} />
             )}
-            {isRunning ? "Остановить" : "Запустить"}
+            {isRunning ? t("models.stop") : t("models.launch")}
           </button>
           <button
             type="button"
@@ -148,7 +151,7 @@ export function ModelDetail({
             disabled={busy || isRunning}
             className="h-7 rounded border border-line px-2 text-[11px] text-ink-3 transition-colors hover:bg-surface-3 hover:text-ink disabled:opacity-40"
           >
-            Удалить
+            {t("common.delete")}
           </button>
           {engine.state === "ready" && engine.port ? (
             <span className="ml-auto font-mono text-[10.5px] text-ink-3">
@@ -165,31 +168,31 @@ export function ModelDetail({
         ) : null}
 
         <div className="mt-5 text-[10.5px] uppercase tracking-[0.08em] text-ink-3">
-          План запуска
+          {t("models.launchPlan")}
         </div>
         {plan ? (
           <div className="mt-1.5">
-            <Row label="Бэкенд" value={plan.backend.toUpperCase()} />
+            <Row label={t("models.row.backend")} value={plan.backend.toUpperCase()} />
             <Row label="-ngl" value={String(plan.nGpuLayers)} />
             {plan.nCpuMoe !== null ? (
               <Row label="-ncmoe" value={String(plan.nCpuMoe)} />
             ) : null}
-            <Row label="Контекст" value={String(plan.ctx)} />
+            <Row label={t("models.row.context")} value={String(plan.ctx)} />
             <Row label="KV" value={`${plan.kvTypeK} / ${plan.kvTypeV}`} />
             <Row label="Batch" value={`${plan.batch} / ${plan.uBatch}`} />
-            <Row label="VRAM" value={formatBytes(plan.requiredVramBytes)} />
-            <Row label="RAM" value={formatBytes(plan.requiredRamBytes)} />
+            <Row label={t("common.vram")} value={formatBytes(plan.requiredVramBytes)} />
+            <Row label={t("common.ram")} value={formatBytes(plan.requiredRamBytes)} />
             {plan.speedRange ? (
               <Row
-                label="Скорость"
+                label={t("models.row.speed")}
                 value={`${Math.round(plan.speedRange.minTokS)}–${Math.round(
                   plan.speedRange.maxTokS,
-                )} tok/s`}
+                )} ${t("common.tokensPerSecond")}`}
               />
             ) : null}
             {plan.provisional ? (
               <div className="pt-2 text-[10.5px] text-ink-3">
-                Профиль предварительный: возможности движка не подтверждены.
+                {t("models.planProvisional")}
               </div>
             ) : null}
             {plan.reasons.length > 0 ? (
@@ -199,45 +202,58 @@ export function ModelDetail({
                     key={reason}
                     className="text-[10.5px] leading-relaxed text-ink-3"
                   >
-                    {reason}
+                    {localizePlanReason(reason)}
                   </li>
                 ))}
               </ul>
             ) : null}
           </div>
         ) : (
-          <div className="mt-1.5 text-[11px] text-ink-3">Считаем профиль…</div>
+          <div className="mt-1.5 text-[11px] text-ink-3">
+            {t("models.planLoading")}
+          </div>
         )}
 
         <div className="mt-5 text-[10.5px] uppercase tracking-[0.08em] text-ink-3">
-          Файл
+          {t("models.fileSection")}
         </div>
         <div className="mt-1.5">
-          <Row label="Слои" value={String(meta.blockCount)} />
+          <Row label={t("models.row.layers")} value={String(meta.blockCount)} />
           <Row
-            label="Головы"
+            label={t("models.row.heads")}
             value={`${meta.headCount} / KV ${meta.headCountKv}`}
           />
-          <Row label="Embedding" value={String(meta.embeddingLength)} />
           <Row
-            label="Контекст модели"
+            label={t("models.row.embedding")}
+            value={String(meta.embeddingLength)}
+          />
+          <Row
+            label={t("models.row.modelContext")}
             value={meta.contextLength ? String(meta.contextLength) : "—"}
           />
-          <Row label="Тип" value={meta.kind === "moe" ? "MoE" : "Dense"} />
+          <Row
+            label={t("models.row.kind")}
+            value={
+              meta.kind === "moe" ? t("models.kind.moe") : t("models.kind.dense")
+            }
+          />
           {meta.kind === "moe" ? (
             <Row
-              label="Эксперты"
-              value={`${meta.expertUsedCount} из ${meta.expertCount}`}
+              label={t("models.row.experts")}
+              value={t("models.expertsValue", {
+                used: meta.expertUsedCount,
+                total: meta.expertCount,
+              })}
             />
           ) : null}
-          <Row label="Тензоры" value={String(meta.tensorCount)} />
+          <Row label={t("models.row.tensors")} value={String(meta.tensorCount)} />
           <Row
             label="mmproj"
-            value={model.mmprojPath ? "подключён" : "нет"}
+            value={model.mmprojPath ? t("models.mmprojAttached") : t("common.none")}
             mono={false}
           />
           <div className="border-b border-line py-2">
-            <div className="text-[11px] text-ink-3">Путь</div>
+            <div className="text-[11px] text-ink-3">{t("common.path")}</div>
             <div
               className="mt-0.5 break-all font-mono text-[10px] leading-relaxed text-ink-3"
               title={displayPath(model.path)}

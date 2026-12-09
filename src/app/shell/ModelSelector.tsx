@@ -8,6 +8,7 @@ import { presetById } from "@/app/providers/presets";
 import type { ProviderProfile } from "@/ipc/contracts";
 import { ipc, toAppError } from "@/ipc/client";
 import { useModelName } from "@/app/models/useModelName";
+import { useT } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { useUi } from "@/store/ui";
 
@@ -18,6 +19,7 @@ const SECTION_LABEL =
   "px-2 pb-1 pt-2 text-[9.5px] uppercase tracking-[0.08em] text-ink-3";
 
 export function ModelSelector() {
+  const t = useT();
   const hintAt = useUi((s) => s.modelHintAt);
   const models = useUi((s) => s.models);
   const providers = useUi((s) => s.providers);
@@ -230,7 +232,7 @@ export function ModelSelector() {
           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ink-3" />
         )}
         <span className="max-w-[190px] truncate">
-          {name ?? "Модель не выбрана"}
+          {name ?? t("shell.noModel")}
         </span>
         <ChevronDown size={12} strokeWidth={1.8} className="shrink-0 text-ink-3" />
       </button>
@@ -256,8 +258,8 @@ export function ModelSelector() {
                 <input
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Поиск моделей"
-                  aria-label="Поиск моделей в пикере"
+                  placeholder={t("shell.searchModels")}
+                  aria-label={t("shell.searchModelsAria")}
                   className="h-7 w-full rounded border border-line bg-surface-2 pl-7 pr-2 text-[11.5px] text-ink outline-none focus:border-line-strong"
                 />
               </label>
@@ -266,18 +268,18 @@ export function ModelSelector() {
             <div
               id={listId}
               role="listbox"
-              aria-label="Модели"
+              aria-label={t("shell.nav.models")}
               aria-busy={loading}
               className="max-h-[min(340px,52vh)] overflow-y-auto p-1"
             >
-              <div className={SECTION_LABEL}>Локальные модели</div>
+              <div className={SECTION_LABEL}>{t("shell.localModels")}</div>
               {localModels.length === 0 ? (
                 <p className="px-2 py-2 text-[11.5px] text-ink-3">
                   {loading
-                    ? "Загрузка…"
+                    ? t("common.loading")
                     : models.length === 0
-                      ? "Установленных моделей пока нет"
-                      : "Ничего не найдено"}
+                      ? t("shell.noInstalledModels")
+                      : t("shell.noResults")}
                 </p>
               ) : null}
               {localModels.map((model) => {
@@ -316,17 +318,17 @@ export function ModelSelector() {
                       </span>
                       {model.mmprojPath ? (
                         <span className="rounded border border-line px-1 text-[9px] text-ink-2">
-                          Vision
+                          {t("shell.vision")}
                         </span>
                       ) : null}
                       {starting ? (
                         <span role="status" className="text-[10.5px] text-ink-2">
-                          Запуск…
+                          {t("shell.starting")}
                         </span>
                       ) : null}
                       {running ? (
                         <span
-                          aria-label="Движок запущен"
+                          aria-label={t("shell.engineRunning")}
                           className="h-1.5 w-1.5 shrink-0 rounded-full bg-green-500"
                         />
                       ) : null}
@@ -339,7 +341,7 @@ export function ModelSelector() {
                         onClick={() => stop(model.id)}
                         className="mr-1.5 shrink-0 rounded border border-line px-1.5 py-0.5 text-[10.5px] text-ink-2 hover:bg-surface-3 hover:text-ink disabled:opacity-50"
                       >
-                        {stopping ? "Остановка…" : "Стоп"}
+                        {stopping ? t("shell.stopping") : t("shell.stop")}
                       </button>
                     ) : null}
                   </div>
@@ -347,13 +349,13 @@ export function ModelSelector() {
               })}
 
               <div className={cn(SECTION_LABEL, "mt-1 border-t border-line pt-2")}>
-                Внешние API
+                {t("shell.externalApi")}
               </div>
               {external.length === 0 ? (
                 <p className="px-2 py-2 text-[11.5px] text-ink-3">
                   {providers.length === 0
-                    ? "Подключите провайдера в Настройках"
-                    : "Нет выбранных моделей"}
+                    ? t("shell.connectProvider")
+                    : t("shell.noSelectedModels")}
                 </p>
               ) : null}
               {external.map(({ profile, models: providerModels }) => {
@@ -388,7 +390,7 @@ export function ModelSelector() {
                           </span>
                           {profile.supportsVision ? (
                             <span className="shrink-0 rounded border border-line px-1 text-[9px] text-ink-3">
-                              Vision
+                              {t("shell.vision")}
                             </span>
                           ) : null}
                         </button>
@@ -418,7 +420,7 @@ export function ModelSelector() {
                 }}
                 className={FOOTER_BUTTON}
               >
-                Открыть каталог Hugging Face →
+                {t("shell.openCatalog")}
               </button>
               <button
                 type="button"
@@ -427,7 +429,7 @@ export function ModelSelector() {
                 onClick={importLocal}
                 className={FOOTER_BUTTON}
               >
-                Подключить локальный GGUF…
+                {t("shell.importLocal")}
               </button>
             </div>
           </motion.div>

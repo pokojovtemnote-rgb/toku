@@ -1,7 +1,7 @@
 [package]
 name = "toku"
 default-run = "toku"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local-first AI studio with a zero-config hardware auto-tuner"
 authors = ["Toku contributors"]
 edition = "2021"

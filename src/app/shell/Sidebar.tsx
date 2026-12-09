@@ -10,6 +10,7 @@ import {
   Settings,
   Trash2,
 } from "lucide-react";
+import { useT } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { spring } from "@/lib/motion";
 import { modKey } from "@/lib/platform";
@@ -23,11 +24,11 @@ type NavIcon = React.ComponentType<{
 
 const NAV: Array<{
   id: ViewId;
-  label: string;
+  labelKey: "shell.nav.chat" | "shell.nav.models";
   icon: NavIcon;
 }> = [
-  { id: "chat", label: "Чат", icon: MessageSquare },
-  { id: "models", label: "Модели", icon: Box },
+  { id: "chat", labelKey: "shell.nav.chat", icon: MessageSquare },
+  { id: "models", labelKey: "shell.nav.models", icon: Box },
 ];
 
 function NavItem({
@@ -72,6 +73,7 @@ function NavItem({
 }
 
 export function Sidebar() {
+  const t = useT();
   const [query, setQuery] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameTitle, setRenameTitle] = useState("");
@@ -79,7 +81,8 @@ export function Sidebar() {
   const workspaceRoot = useUi((s) => s.workspaceRoot);
   const workspaceBusy = useUi((s) => s.workspaceBusy || Boolean(s.streaming));
   const chooseWorkspace = useUi((s) => s.chooseWorkspace);
-  const workspaceName = workspaceRoot?.split(/[\\/]/).filter(Boolean).at(-1) ?? "Папка не выбрана";
+  const workspaceName =
+    workspaceRoot?.split(/[\\/]/).filter(Boolean).at(-1) ?? t("shell.noWorkspace");
   const sidebarOpen = useUi((s) => s.sidebarOpen);
   const chats = useUi((s) => s.chats);
   const activeChatId = useUi((s) => s.activeChatId);
@@ -124,8 +127,8 @@ export function Sidebar() {
             <button
               type="button"
               onClick={newChat}
-              aria-label={`Новый чат (${modKey} N)`}
-              title={`Новый чат · ${modKey} N`}
+              aria-label={t("shell.newChatShortcut", { key: modKey })}
+              title={t("shell.newChatHint", { key: modKey })}
               className="grid h-6 w-6 place-items-center rounded text-ink-3 transition-colors hover:bg-surface-3 hover:text-ink-2"
             >
               <Plus size={14} strokeWidth={1.8} />
@@ -133,8 +136,8 @@ export function Sidebar() {
             <button
               type="button"
               onClick={toggleSidebar}
-              aria-label="Свернуть боковую панель"
-              title="Свернуть боковую панель"
+              aria-label={t("shell.collapseSidebar")}
+              title={t("shell.collapseSidebar")}
               className="grid h-6 w-6 place-items-center rounded text-ink-3 transition-colors hover:bg-surface-3 hover:text-ink-2"
             >
               <PanelLeftClose size={14} strokeWidth={1.8} />
@@ -146,7 +149,9 @@ export function Sidebar() {
           {NAV.map((item) => (
             <NavItem
               key={item.id}
-              {...item}
+              id={item.id}
+              label={t(item.labelKey)}
+              icon={item.icon}
               view={view}
               onSelect={setView}
             />
@@ -159,8 +164,8 @@ export function Sidebar() {
             <input
               id="chat-search"
               type="search"
-              placeholder="Поиск по чатам"
-              aria-label="Поиск по чатам"
+              placeholder={t("shell.searchChats")}
+              aria-label={t("shell.searchChats")}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               className="min-w-0 flex-1 bg-transparent text-[12px] text-ink placeholder:text-ink-3 focus:outline-none"
@@ -172,7 +177,7 @@ export function Sidebar() {
         </div>
 
         <div className="mt-4 flex shrink-0 items-center justify-between px-3 text-[11px] text-ink-3">
-          <span>История</span>
+          <span>{t("shell.history")}</span>
           {chats.length > 0 ? (
             <span className="font-mono text-[10.5px]">{chats.length}</span>
           ) : null}
@@ -180,9 +185,9 @@ export function Sidebar() {
 
         <div className="mt-1 min-h-0 flex-1 overflow-y-auto px-2 pb-2">
           {chats.length === 0 ? (
-            <p className="px-2 py-1.5 text-[12px] text-ink-3">Нет чатов</p>
+            <p className="px-2 py-1.5 text-[12px] text-ink-3">{t("shell.noChats")}</p>
           ) : visibleChats.length === 0 ? (
-            <p className="px-2 py-1.5 text-[12px] text-ink-3">Ничего не найдено</p>
+            <p className="px-2 py-1.5 text-[12px] text-ink-3">{t("shell.noResults")}</p>
           ) : (
             visibleChats.map((chat) => {
               const active = chat.id === activeChatId && view === "chat";
@@ -211,7 +216,7 @@ export function Sidebar() {
                           setRenaming(null);
                         }
                       }}
-                      aria-label="Название чата"
+                      aria-label={t("shell.chatTitle")}
                       className="mx-1 h-6 min-w-0 flex-1 rounded border border-line-strong bg-surface-2 px-1.5 text-[12px] text-ink outline-none"
                     />
                   ) : (
@@ -222,7 +227,7 @@ export function Sidebar() {
                         setRenaming(chat.id);
                         setRenameTitle(chat.title);
                       }}
-                      title="Двойной клик — переименовать"
+                      title={t("shell.renameHint")}
                       className={cn(
                         "min-w-0 flex-1 truncate rounded px-2 text-left text-[12px]",
                         active ? "text-ink" : "text-ink-2",
@@ -234,8 +239,8 @@ export function Sidebar() {
                   <button
                     type="button"
                     onClick={() => deleteChat(chat.id)}
-                    aria-label={`Удалить чат «${chat.title}»`}
-                    title="Удалить чат"
+                    aria-label={t("shell.deleteChatName", { title: chat.title })}
+                    title={t("shell.deleteChat")}
                     className="mr-1 grid h-5 w-5 shrink-0 place-items-center rounded text-ink-3 opacity-0 transition-opacity hover:bg-surface-3 hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"
                   >
                     <Trash2 size={12} strokeWidth={1.7} />
@@ -253,7 +258,7 @@ export function Sidebar() {
               data-workspace-trigger
               disabled={workspaceBusy}
               onClick={() => void chooseWorkspace()}
-              title={workspaceRoot ?? "Выбрать рабочую папку"}
+              title={workspaceRoot ?? t("shell.chooseWorkspace")}
               className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded px-2 text-left text-[12px] text-ink-2 hover:bg-surface-2 hover:text-ink disabled:opacity-60"
             >
               <FolderClosed size={14} strokeWidth={1.7} className="shrink-0 text-ink-3" />
@@ -263,8 +268,8 @@ export function Sidebar() {
               <button
                 type="button"
                 disabled={workspaceBusy}
-                aria-label="Отключить рабочую папку"
-                title="Отключить рабочую папку"
+                aria-label={t("shell.disableWorkspace")}
+                title={t("shell.disableWorkspace")}
                 onClick={() => void chooseWorkspace(true)}
                 className="grid h-7 w-7 shrink-0 place-items-center rounded text-ink-3 hover:bg-surface-2 hover:text-ink disabled:opacity-60"
               >
@@ -284,7 +289,7 @@ export function Sidebar() {
             )}
           >
             <Settings size={14} strokeWidth={1.7} className="shrink-0 text-ink-3" />
-            <span className="truncate">Настройки</span>
+            <span className="truncate">{t("shell.nav.settings")}</span>
           </button>
         </div>
       </div>

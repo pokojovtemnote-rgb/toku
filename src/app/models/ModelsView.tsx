@@ -3,6 +3,8 @@ import { motion } from "framer-motion";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AlertCircle, FilePlus2, FolderOpen, Lock, Search } from "lucide-react";
 import { CompanionSlot } from "@/components/CompanionSlot";
+import { useT } from "@/i18n";
+import type { ModelsKey } from "@/i18n/models";
 import { ipc, isTauri, toAppError } from "@/ipc/client";
 import type {
   HardwareReport,
@@ -26,12 +28,12 @@ import {
 
 type FilterId = "all" | "moe" | "dense" | "vision" | "installed";
 
-const FILTERS: Array<{ id: FilterId; label: string }> = [
-  { id: "all", label: "Все" },
-  { id: "moe", label: "MoE" },
-  { id: "dense", label: "Dense" },
-  { id: "vision", label: "Vision" },
-  { id: "installed", label: "Установленные" },
+const FILTERS: Array<{ id: FilterId; key: ModelsKey }> = [
+  { id: "all", key: "models.filter.all" },
+  { id: "moe", key: "models.filter.moe" },
+  { id: "dense", key: "models.filter.dense" },
+  { id: "vision", key: "models.filter.vision" },
+  { id: "installed", key: "models.filter.installed" },
 ];
 
 const PRESETS = [
@@ -66,6 +68,7 @@ function InstalledRow({
   running: boolean;
   onSelect: () => void;
 }) {
+  const t = useT();
   return (
     <button
       type="button"
@@ -87,11 +90,13 @@ function InstalledRow({
           <ModelBrandIcon name={model.name} />
           <span className="truncate text-[13px] text-ink">{displayName(model.name)}</span>
           {running ? (
-            <span className="shrink-0 text-[10px] text-accent">запущена</span>
+            <span className="shrink-0 text-[10px] text-accent">
+              {t("models.running")}
+            </span>
           ) : null}
           {model.mmprojPath ? (
             <span className="shrink-0 rounded border border-line px-1 text-[9.5px] text-ink-3">
-              vision
+              {t("models.badgeVision")}
             </span>
           ) : null}
         </span>
@@ -102,11 +107,17 @@ function InstalledRow({
           <span>·</span>
           <span>{formatBytes(model.sizeBytes)}</span>
           <span>·</span>
-          <span>{model.metadata.kind === "moe" ? "MoE" : "Dense"}</span>
+          <span>
+            {model.metadata.kind === "moe"
+              ? t("models.kind.moe")
+              : t("models.kind.dense")}
+          </span>
         </span>
       </span>
       <span className="shrink-0 text-[10.5px] text-ink-3">
-        {model.source === "local" ? "локально" : "скачана"}
+        {model.source === "local"
+          ? t("models.sourceLocal")
+          : t("models.sourceDownloaded")}
       </span>
     </button>
   );
@@ -124,6 +135,7 @@ function HfRow({
   onSelect: () => void;
 }) {
   const model = summary ?? result;
+  const t = useT();
   return (
     <button
       type="button"
@@ -151,14 +163,20 @@ function HfRow({
         <span className="mt-0.5 flex items-center gap-1.5 truncate text-[10.5px] text-ink-3">
           <span>{model.author}</span>
           <span>·</span>
-          <span className="font-mono">{compactCount(model.downloads)} загрузок</span>
+          <span className="font-mono">
+            {t("models.downloads", { n: compactCount(model.downloads) })}
+          </span>
           <span>·</span>
           <span className="font-mono">{compactCount(model.likes)}</span>
           {isMoe(model) ? (
-            <span className="rounded border border-line px-1 text-[9.5px]">MoE</span>
+            <span className="rounded border border-line px-1 text-[9.5px]">
+              {t("models.kind.moe")}
+            </span>
           ) : null}
           {isVision(model) ? (
-            <span className="rounded border border-line px-1 text-[9.5px]">vision</span>
+            <span className="rounded border border-line px-1 text-[9.5px]">
+              {t("models.badgeVision")}
+            </span>
           ) : null}
         </span>
       </span>
@@ -168,6 +186,7 @@ function HfRow({
 }
 
 export function ModelsView() {
+  const t = useT();
   const models = useUi((s) => s.models);
   const setModels = useUi((s) => s.setModels);
   const selectedModelId = useUi((s) => s.selectedModelId);
@@ -271,8 +290,8 @@ export function ModelsView() {
         if (imported.length === 0) {
           setError(
             list.length > 0
-              ? "Эти файлы уже подключены."
-              : "GGUF-файлы не найдены.",
+              ? t("models.errAlreadyAttached")
+              : t("models.errNoGguf"),
           );
         }
       } catch (cause) {
@@ -281,12 +300,12 @@ export function ModelsView() {
         setImporting(false);
       }
     },
-    [refresh, setSelectedModel],
+    [refresh, setSelectedModel, t],
   );
 
   const pick = async (directory: boolean) => {
     if (!isTauri()) {
-      setError("Импорт моделей доступен в приложении Toku.");
+      setError(t("models.errDesktopOnly"));
       return;
     }
     try {
@@ -316,7 +335,7 @@ export function ModelsView() {
             <div className="min-w-0">
               <div className="flex items-center gap-2.5">
                 <h1 className="text-[15px] font-medium tracking-[-0.01em] text-ink">
-                  Модели
+                  {t("models.title")}
                 </h1>
                 <CompanionSlot
                   size={24}
@@ -326,13 +345,15 @@ export function ModelsView() {
                 />
               </div>
               <p className="mt-1 truncate text-[11.5px] text-ink-3">
-                {vram ? `Каталог Hugging Face · ${vram} ГБ VRAM` : "Каталог Hugging Face"}
+                {vram
+                  ? `${t("models.catalog")} · ${vram} ${t("common.gb")} VRAM`
+                  : t("models.catalog")}
               </p>
             </div>
             <span className="shrink-0 font-mono text-[10.5px] text-ink-3">
               {filter === "installed" || query.trim().length < 2
-                ? `Локальные · ${installed.length}`
-                : `В каталоге · ${remote.length}`}
+                ? t("models.countLocal", { n: installed.length })
+                : t("models.countCatalog", { n: remote.length })}
             </span>
           </div>
 
@@ -347,8 +368,8 @@ export function ModelsView() {
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Поиск по Hugging Face"
-                aria-label="Поиск моделей"
+                placeholder={t("models.searchPlaceholder")}
+                aria-label={t("models.searchAria")}
                 className="h-8 w-full rounded-md border border-line bg-surface-1 pl-7 pr-2.5 text-[12px] text-ink placeholder:text-ink-3 transition-colors focus:border-line-strong focus:outline-none focus-visible:ring-1 focus-visible:ring-accent/35"
               />
             </label>
@@ -374,7 +395,7 @@ export function ModelsView() {
                         className="absolute inset-0 rounded bg-surface-3"
                       />
                     ) : null}
-                    <span className="relative">{item.label}</span>
+                    <span className="relative">{t(item.key)}</span>
                   </button>
                 );
               })}
@@ -386,20 +407,20 @@ export function ModelsView() {
                 onClick={() => pick(false)}
                 disabled={importing}
                 className="flex h-8 items-center gap-1.5 rounded border border-line px-2.5 text-[11.5px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink disabled:opacity-50"
-                title="Подключить локальный .gguf"
+                title={t("models.attachTitle")}
               >
                 <FilePlus2 size={12} strokeWidth={1.8} />
-                Файл
+                {t("models.importFile")}
               </button>
               <button
                 type="button"
                 onClick={() => pick(true)}
                 disabled={importing}
                 className="flex h-8 items-center gap-1.5 rounded border border-line px-2.5 text-[11.5px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink disabled:opacity-50"
-                title="Просканировать папку"
+                title={t("models.scanTitle")}
               >
                 <FolderOpen size={12} strokeWidth={1.8} />
-                Папка
+                {t("models.importFolder")}
               </button>
             </div>
           </div>
@@ -413,7 +434,7 @@ export function ModelsView() {
                 onClick={() => setError(null)}
                 className="ml-auto shrink-0 text-[10.5px] text-ink-3 hover:text-ink"
               >
-                Скрыть
+                {t("common.dismiss")}
               </button>
             </div>
           ) : null}
@@ -425,7 +446,7 @@ export function ModelsView() {
           {filter !== "installed" && query.trim().length < 2 ? (
             <div className="px-6 py-8">
               <div className="text-[11.5px] text-ink-3">
-                Введите запрос или начните с пресета.
+                {t("models.emptyPrompt")}
               </div>
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {PRESETS.map((preset) => (
@@ -448,18 +469,12 @@ export function ModelsView() {
                   onClick={() => setFilter("installed")}
                   className="mt-4 text-[11.5px] text-ink-2 underline decoration-line-strong underline-offset-4 hover:text-ink"
                 >
-                  Показать локальные модели ({models.length})
+                  {t("models.showLocal", { n: models.length })}
                 </button>
               ) : null}
               <div className="mt-5 max-w-[430px] space-y-1 border-t border-line pt-3 text-[11px] leading-relaxed text-ink-3">
-                <p>
-                  Локальные GGUF подключаются без копирования — кнопками «Файл»
-                  или «Папка».
-                </p>
-                <p>
-                  Для закрытых репозиториев Hugging Face добавьте токен
-                  в Настройках.
-                </p>
+                <p>{t("models.hintImport")}</p>
+                <p>{t("models.hintToken")}</p>
               </div>
             </div>
           ) : null}
@@ -467,7 +482,7 @@ export function ModelsView() {
           {installed.length > 0 ? (
             <>
               <div className="sticky top-0 z-10 flex h-7 items-center justify-between border-b border-line bg-canvas px-6 text-[10.5px] text-ink-3">
-                <span>Локальные</span>
+                <span>{t("models.localSection")}</span>
                 <span className="font-mono">{installed.length}</span>
               </div>
               {installed.map((model) => (
@@ -507,12 +522,14 @@ export function ModelsView() {
           ) : null}
 
           {searching ? (
-            <div className="px-6 py-4 text-[11.5px] text-ink-3">Ищем…</div>
+            <div className="px-6 py-4 text-[11.5px] text-ink-3">
+              {t("models.searching")}
+            </div>
           ) : null}
 
           {filter === "installed" && installed.length === 0 ? (
             <div className="px-6 py-8 text-[12px] text-ink-3">
-              Моделей пока нет. Подключите локальный GGUF или скачайте из каталога.
+              {t("models.emptyLocal")}
             </div>
           ) : null}
 
@@ -521,7 +538,9 @@ export function ModelsView() {
           !searching &&
           remote.length === 0 &&
           installed.length === 0 ? (
-            <div className="px-6 py-8 text-[12px] text-ink-3">Ничего не найдено.</div>
+            <div className="px-6 py-8 text-[12px] text-ink-3">
+              {t("models.noResults")}
+            </div>
           ) : null}
         </div>
       </div>

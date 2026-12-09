@@ -1,4 +1,6 @@
 import { invoke, Channel } from "@tauri-apps/api/core";
+import { getActiveLocale, tr } from "@/i18n";
+import type { TKey } from "@/i18n";
 import type { DeleteReport, RecommendedModel, RepoAssessment } from "./contracts";
 import {
   DEFAULT_SETTINGS,
@@ -62,6 +64,32 @@ function browserSettingsSet(next: Settings): Settings {
   return saved;
 }
 
+const CODE_KEYS: Record<string, TKey> = {
+  db_error: "errors.db",
+  download_failed: "errors.downloadFailed",
+  engine_install: "errors.engineInstall",
+  engine_not_installed: "errors.engineNotInstalled",
+  engine_stop: "errors.engineStop",
+  gguf_incomplete: "errors.ggufIncomplete",
+  gguf_invalid: "errors.ggufInvalid",
+  hf_auth_required: "errors.hfAuth",
+  internal_error: "errors.internal",
+  invalid_model: "errors.invalidModel",
+  memory_insufficient: "errors.memory",
+  model_not_found: "errors.modelNotFound",
+};
+
+const CYRILLIC = /[\u0400-\u04FF]/;
+
+function errorText(code: string, message: string): string {
+  // Backend messages are authored in Russian. Never leak them into the
+  // English UI: fall back to a localized message for the error code.
+  if (getActiveLocale() === "en" && CYRILLIC.test(message)) {
+    return tr(CODE_KEYS[code] ?? "errors.generic");
+  }
+  return message;
+}
+
 export function toAppError(error: unknown): AppErrorPayload {
   if (
     typeof error === "object" &&
@@ -70,15 +98,18 @@ export function toAppError(error: unknown): AppErrorPayload {
     "message" in error
   ) {
     const candidate = error as Partial<AppErrorPayload>;
+    const code = String(candidate.code ?? "unknown");
+    const message = String(candidate.message ?? tr("errors.generic"));
     return {
-      code: String(candidate.code ?? "unknown"),
-      message: String(candidate.message ?? "Неизвестная ошибка"),
+      code,
+      message: errorText(code, message),
       retryable: Boolean(candidate.retryable),
     };
   }
+  const message = error instanceof Error ? error.message : String(error);
   return {
     code: "unknown",
-    message: error instanceof Error ? error.message : String(error),
+    message: error instanceof Error ? errorText("unknown", message) : tr("errors.generic"),
     retryable: false,
   };
 }
@@ -100,7 +131,7 @@ export const ipc = {
     if (!isTauri()) {
       return {
         name: "Toku",
-        version: "0.1.0",
+        version: "0.2.0",
         tauriVersion: "browser-preview",
         platform: navigator.platform || "web",
       };
@@ -138,7 +169,7 @@ export const ipc = {
     specId: string,
     onProgress: (progress: InstallProgress) => void,
   ): Promise<EngineInstall> => {
-    if (!isTauri()) throw new Error("Установка движка доступна в приложении.");
+    if (!isTauri()) throw new Error(tr("errors.desktopOnly"));
     const onEvent = new Channel<InstallProgress>();
     onEvent.onmessage = onProgress;
     return invoke<EngineInstall>("engine_install", { specId, onEvent });
@@ -155,7 +186,7 @@ export const ipc = {
   },
 
   ggufInspect: async (path: string): Promise<GgufMetadata> => {
-    if (!isTauri()) throw new Error("Разбор GGUF доступен в приложении.");
+    if (!isTauri()) throw new Error(tr("errors.desktopOnly"));
     return invoke<GgufMetadata>("gguf_inspect", { path });
   },
 
@@ -163,7 +194,7 @@ export const ipc = {
     paths: string[],
     mmprojPath: string | null = null,
   ): Promise<LocalModel[]> => {
-    if (!isTauri()) throw new Error("Импорт моделей доступен в приложении.");
+    if (!isTauri()) throw new Error(tr("errors.desktopOnly"));
     return invoke<LocalModel[]>("models_import", { paths, mmprojPath });
   },
 
@@ -173,22 +204,22 @@ export const ipc = {
   },
 
   modelsDelete: async (modelId: string, deleteFiles: boolean): Promise<DeleteReport> => {
-    if (!isTauri()) throw new Error("Удаление моделей доступно в приложении.");
+    if (!isTauri()) throw new Error(tr("errors.desktopOnly"));
     return invoke<DeleteReport>("models_delete", { modelId, deleteFiles });
   },
 
   hfSearch: async (query: string, limit = 24): Promise<HfSearchResult[]> => {
-    if (!isTauri()) throw new Error("Каталог Hugging Face доступен в приложении.");
+    if (!isTauri()) throw new Error(tr("errors.desktopOnly"));
     return invoke<HfSearchResult[]>("hf_search", { query, limit });
   },
 
   hfRepoFiles: async (repo: string): Promise<ModelFile[]> => {
-    if (!isTauri()) throw new Error("Каталог Hugging Face доступен в приложении.");
+    if (!isTauri()) throw new Error(tr("errors.desktopOnly"));
     return invoke<ModelFile[]>("hf_repo_files", { repo });
   },
   hfAssess: async (repo: string): Promise<RepoAssessment> => {
     if (!isTauri()) {
-      throw new Error("Оценка моделей доступна в приложении Toku.");
+      throw new Error(tr("errors.desktopOnly"));
     }
     return invoke<RepoAssessment>("hf_assess", { repo });
   },
@@ -201,7 +232,7 @@ export const ipc = {
     req: DownloadRequest,
     onProgress: (progress: DownloadProgress) => void,
   ): Promise<LocalModel> => {
-    if (!isTauri()) throw new Error("Загрузка моделей доступна в приложении.");
+    if (!isTauri()) throw new Error(tr("errors.desktopOnly"));
     const onEvent = new Channel<DownloadProgress>();
     onEvent.onmessage = onProgress;
     return invoke<LocalModel>("download_model", { req, onEvent });
@@ -222,7 +253,7 @@ export const ipc = {
     requestedCtx?: number,
     preferredBackend?: string,
   ): Promise<LaunchPlan> => {
-    if (!isTauri()) throw new Error("План запуска доступен в приложении.");
+    if (!isTauri()) throw new Error(tr("errors.desktopOnly"));
     return invoke<LaunchPlan>("model_plan", {
       modelId,
       requestedCtx: requestedCtx ?? null,
@@ -231,7 +262,7 @@ export const ipc = {
   },
 
   engineStart: async (modelId: string): Promise<EngineStatus> => {
-    if (!isTauri()) throw new Error("Запуск модели доступен в приложении.");
+    if (!isTauri()) throw new Error(tr("errors.desktopOnly"));
     return invoke<EngineStatus>("engine_start", { modelId });
   },
 
@@ -241,7 +272,7 @@ export const ipc = {
   },
 
   providerSave: async (req: ProviderSaveReq): Promise<ProviderProfile> => {
-    if (!isTauri()) throw new Error("Провайдеры доступны в приложении.");
+    if (!isTauri()) throw new Error(tr("errors.desktopOnly"));
     return invoke<ProviderProfile>("provider_save", { req });
   },
 
@@ -251,7 +282,7 @@ export const ipc = {
   },
 
   providerTest: async (req: ProviderTestReq): Promise<ProviderTestResult> => {
-    if (!isTauri()) throw new Error("Проверка провайдера доступна в приложении.");
+    if (!isTauri()) throw new Error(tr("errors.desktopOnly"));
     return invoke<ProviderTestResult>("provider_test", { req });
   },
 
@@ -271,7 +302,7 @@ export const ipc = {
   },
 
   chatGet: async (conversationId: string): Promise<ConversationDetail> => {
-    if (!isTauri()) throw new Error("История чатов доступна в приложении.");
+    if (!isTauri()) throw new Error(tr("errors.desktopOnly"));
     return invoke<ConversationDetail>("chat_get", { id: conversationId });
   },
 
@@ -279,7 +310,7 @@ export const ipc = {
     conversationId: string,
     title: string,
   ): Promise<void> => {
-    if (!isTauri()) throw new Error("История чатов доступна в приложении.");
+    if (!isTauri()) throw new Error(tr("errors.desktopOnly"));
     await invoke("chat_rename", { id: conversationId, title });
   },
 
@@ -293,7 +324,7 @@ export const ipc = {
     messageId: string,
     content: string,
   ): Promise<ConversationDetail> => {
-    if (!isTauri()) throw new Error("История чатов доступна в приложении.");
+    if (!isTauri()) throw new Error(tr("errors.desktopOnly"));
     return invoke<ConversationDetail>("chat_edit_message", {
       conversationId,
       messageId,
@@ -305,7 +336,7 @@ export const ipc = {
     req: ChatStreamReq,
     onEvent: (event: ChatEvent) => void,
   ): Promise<ChatStreamResult> => {
-    if (!isTauri()) throw new Error("Стриминг чата доступен в приложении.");
+    if (!isTauri()) throw new Error(tr("errors.desktopOnly"));
     const channel = new Channel<ChatEvent>();
     channel.onmessage = onEvent;
     return invoke<ChatStreamResult>("chat_stream", { req, onEvent: channel });

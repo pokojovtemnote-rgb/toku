@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { ChevronRight } from "lucide-react";
+import { useT } from "@/i18n";
 import { cn } from "@/lib/cn";
 
 export function ReasoningBlock({
@@ -16,6 +17,7 @@ export function ReasoningBlock({
 }) {
   const [open, setOpen] = useState(streaming);
   const [now, setNow] = useState(Date.now());
+  const t = useT();
 
   useEffect(() => {
     if (!streaming) {
@@ -48,8 +50,8 @@ export function ReasoningBlock({
         />
         <span>
           {!streaming && durationMs == null
-            ? "Размышления"
-            : `Размышления · ${seconds.toFixed(1)} с`}
+            ? t("chat.reasoningTitle")
+            : t("chat.reasoningFor", { s: seconds.toFixed(1) })}
         </span>
         {streaming ? (
           <motion.span

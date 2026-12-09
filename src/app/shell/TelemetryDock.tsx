@@ -4,6 +4,7 @@ import { Copy, X } from "lucide-react";
 import { formatBytes } from "@/app/models/format";
 import { useModelName } from "@/app/models/useModelName";
 import { IconButton } from "@/components/IconButton";
+import { useT } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { spring } from "@/lib/motion";
 import { useUi } from "@/store/ui";
@@ -68,12 +69,13 @@ function Meter({
 }
 
 function Sparkline({ samples }: { samples: number[] }) {
+  const t = useT();
   const width = 248;
   const height = 40;
   if (samples.length < 2) {
     return (
       <div className="flex h-10 items-center justify-center rounded-sm border border-line bg-surface-2/40">
-        <span className="text-[10px] text-ink-3">Скорость появится при генерации</span>
+        <span className="text-[10px] text-ink-3">{t("shell.speedPlaceholder")}</span>
       </div>
     );
   }
@@ -87,7 +89,7 @@ function Sparkline({ samples }: { samples: number[] }) {
       viewBox={`0 0 ${width} ${height}`}
       className="h-10 w-full"
       role="img"
-      aria-label="Скорость генерации"
+      aria-label={t("shell.generationSpeed")}
     >
       <line x1="0" y1={height - 1} x2={width} y2={height - 1} stroke="rgba(255,255,255,0.07)" />
       <line x1="0" y1={height / 2} x2={width} y2={height / 2} stroke="rgba(255,255,255,0.04)" />
@@ -104,6 +106,7 @@ function Sparkline({ samples }: { samples: number[] }) {
 }
 
 export function TelemetryDock() {
+  const t = useT();
   const open = useUi((s) => s.telemetryOpen);
   const setOpen = useUi((s) => s.setTelemetryOpen);
   const settings = useUi((s) => s.settings);
@@ -138,14 +141,14 @@ export function TelemetryDock() {
       transition={spring}
       aria-hidden={!open}
       inert={!open}
-      aria-label="Телеметрия"
+      aria-label={t("shell.telemetry")}
       className="shrink-0 overflow-hidden border-l border-line bg-surface-1"
     >
       <div className="flex h-full w-[280px] flex-col">
         <div className="flex h-11 shrink-0 items-center justify-between border-b border-line px-4">
-          <span className="text-[12px] text-ink">Телеметрия</span>
+          <span className="text-[12px] text-ink">{t("shell.telemetry")}</span>
           <IconButton
-            label="Закрыть телеметрию"
+            label={t("shell.closeTelemetry")}
             onClick={() => setOpen(false)}
             className="h-6 w-6"
           >
@@ -163,14 +166,14 @@ export function TelemetryDock() {
             />
             <div className="min-w-0">
               <div className="truncate text-[12px] text-ink">
-                {name ?? "Модель не выбрана"}
+                {name ?? t("shell.noModel")}
               </div>
               <div className="truncate text-[10.5px] text-ink-3">
                 {target?.kind === "provider"
-                  ? `Внешний API · ${target.providerName}`
+                  ? t("shell.externalApiProvider", { provider: target.providerName })
                   : engine.state === "ready"
-                    ? `Локальный движок · порт ${engine.port}`
-                    : "Локальная модель"}
+                    ? t("shell.localEnginePort", { port: engine.port ?? "—" })
+                    : t("shell.localModel")}
               </div>
             </div>
           </div>
@@ -181,7 +184,7 @@ export function TelemetryDock() {
                 http://127.0.0.1:{engine.port}/v1
               </code>
               <IconButton
-                label={copied ? "Скопировано" : "Копировать API URL"}
+                label={copied ? t("common.copied") : t("shell.copyApiUrl")}
                 onClick={async () => {
                   await navigator.clipboard.writeText(
                     `http://127.0.0.1:${engine.port}/v1`,
@@ -196,12 +199,14 @@ export function TelemetryDock() {
             </div>
           ) : null}
 
-          <Section title="Скорость">
+          <Section title={t("shell.speed")}>
             <div className="flex items-baseline gap-1.5 px-0.5 pb-1">
               <span className="font-mono text-[24px] leading-none tabular-nums text-ink">
                 {liveSpeed ? liveSpeed.toFixed(1) : "—"}
               </span>
-              <span className="text-[10.5px] text-ink-3">tok/s</span>
+              <span className="text-[10.5px] text-ink-3">
+                {t("common.tokensPerSecond")}
+              </span>
               {streaming ? (
                 <span className="ml-auto flex items-center gap-1 text-[9.5px] text-ink-3">
                   <motion.span
@@ -209,17 +214,21 @@ export function TelemetryDock() {
                     transition={{ duration: 1.2, repeat: Infinity }}
                     className="h-1 w-1 rounded-full bg-accent"
                   />
-                  live
+                  {t("shell.live")}
                 </span>
               ) : null}
             </div>
             <Sparkline samples={samples} />
             <Row
-              label="Первый токен"
-              value={liveTtft ? `${Math.round(liveTtft)} ms` : "— ms"}
+              label={t("shell.firstToken")}
+              value={
+                liveTtft
+                  ? `${Math.round(liveTtft)} ${t("common.millisecondsShort")}`
+                  : `— ${t("common.millisecondsShort")}`
+              }
             />
             <Row
-              label="Токены"
+              label={t("shell.tokens")}
               value={
                 metrics.promptTokens || metrics.completionTokens
                   ? `${metrics.promptTokens} → ${metrics.completionTokens}`
@@ -228,41 +237,48 @@ export function TelemetryDock() {
             />
           </Section>
 
-          <Section title="Ресурсы">
-            <Meter label="VRAM" used={vramUsed} total={gpu?.totalBytes ?? null} />
+          <Section title={t("shell.resources")}>
             <Meter
-              label="RAM"
+              label={t("common.vram")}
+              used={vramUsed}
+              total={gpu?.totalBytes ?? null}
+            />
+            <Meter
+              label={t("common.ram")}
               used={ramUsed}
               total={hardware?.ramTotalBytes ?? null}
             />
           </Section>
 
-          <Section title="Запуск">
+          <Section title={t("shell.launch")}>
             <Row
-              label="Бэкенд"
+              label={t("shell.backend")}
               value={
                 engine.backend
                   ? engine.backend.toUpperCase()
-                  : (settings.preferredBackend ?? "Авто")
+                  : (settings.preferredBackend ?? t("common.auto"))
               }
             />
             <Row
-              label="Контекст"
+              label={t("shell.context")}
               value={
                 settings.ctxLimit === null
-                  ? "Авто"
+                  ? t("common.auto")
                   : settings.ctxLimit.toLocaleString("ru-RU")
               }
             />
-            <Row label="Порт" value={engine.port ? String(engine.port) : "—"} />
+            <Row
+              label={t("shell.port")}
+              value={engine.port ? String(engine.port) : "—"}
+            />
           </Section>
 
           <p className="mt-auto pt-4 text-[10.5px] leading-relaxed text-ink-3">
             {streaming
-              ? "Метрики считаются по живому потоку."
+              ? t("shell.telemetryLive")
               : samples.length > 0
-                ? "Последняя генерация в этом чате."
-                : "Запустите модель и отправьте сообщение."}
+                ? t("shell.telemetryLast")
+                : t("shell.telemetryIdle")}
           </p>
         </div>
       </div>

@@ -1,0 +1,69 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Windows is the only platform we ship today: the llama-server engine
+  # manifests for macOS and Linux are not published yet. Shipping mac/linux
+  # bundles without a downloadable engine would give users an app that
+  # cannot run any model, so those jobs will be added once the manifests
+  # for the corresponding engine builds exist.
+  build-windows:
+    name: Windows installers
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - run: npm ci
+
+      - name: Build Tauri app and bundles
+        run: npm run tauri build
+
+      - name: Generate SHA256 checksums
+        shell: pwsh
+        run: |
+          $files = @(
+            "src-tauri/target/release/bundle/nsis/*.exe",
+            "src-tauri/target/release/bundle/msi/*.msi"
+          )
+          $lines = @()
+          foreach ($pattern in $files) {
+            Get-ChildItem $pattern | ForEach-Object {
+              $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+              $lines += "$hash  $($_.Name)"
+            }
+          }
+          if ($lines.Count -eq 0) { throw "No installers were produced" }
+          $lines | Set-Content -Path SHA256SUMS.txt -Encoding ascii
+          Get-Content SHA256SUMS.txt
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Toku ${{ github.ref_name }}
+          generate_release_notes: true
+          overwrite_files: true
+          files: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
+            SHA256SUMS.txt

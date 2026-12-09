@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertCircle, Pause, X } from "lucide-react";
 import { Select } from "@/components/Select";
+import { useT } from "@/i18n";
+import type { ModelsKey } from "@/i18n/models";
 import { ipc, toAppError } from "@/ipc/client";
 import type {
   DownloadProgress,
@@ -21,21 +23,21 @@ import {
 } from "./format";
 import { ModelBrandIcon } from "./ModelBrandIcon";
 
-const PHASE_LABEL: Record<DownloadProgress["phase"], string> = {
-  connecting: "Подключение",
-  downloading: "Скачивание",
-  verifying: "Проверка SHA256",
-  done: "Готово",
-  paused: "Пауза",
-  failed: "Ошибка",
-  cancelled: "Отменено",
+const PHASE_KEY: Record<DownloadProgress["phase"], ModelsKey> = {
+  connecting: "models.phase.connecting",
+  downloading: "models.phase.downloading",
+  verifying: "models.phase.verifying",
+  done: "models.phase.done",
+  paused: "models.phase.paused",
+  failed: "models.phase.failed",
+  cancelled: "models.phase.cancelled",
 };
 
-const STATUS_LABEL: Record<FitStatus, string> = {
-  fits_vram: "влезает в VRAM",
-  moe_offload: "MoE-оффлоад",
-  partial_ram: "часть в RAM",
-  too_large: "не хватит памяти",
+const STATUS_KEY: Record<FitStatus, ModelsKey> = {
+  fits_vram: "models.fit.fitsVram",
+  moe_offload: "models.fit.moeOffload",
+  partial_ram: "models.fit.partialRam",
+  too_large: "models.fit.tooLarge",
 };
 
 interface HfDetailProps {
@@ -45,6 +47,7 @@ interface HfDetailProps {
 }
 
 export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
+  const t = useT();
   const [files, setFiles] = useState<ModelFile[] | null>(null);
   const [assessment, setAssessment] = useState<RepoAssessment | null>(null);
   const [loading, setLoading] = useState(true);
@@ -120,7 +123,7 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
       return assessment.mmprojs.map((item) => ({
         id: item.id,
         label: `${item.label} · ${formatBytes(item.sizeBytes)}${
-          item.recommended ? " · рекомендуется" : ""
+          item.recommended ? ` · ${t("models.recommendedLower")}` : ""
         }`,
       }));
     }
@@ -128,7 +131,7 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
       id: file.filename,
       label: `${file.filename.split("/").pop() ?? file.filename} · ${formatBytes(file.sizeBytes)}`,
     }));
-  }, [assessment, files]);
+  }, [assessment, files, t]);
 
   const start = async () => {
     if (!active || downloading) return;
@@ -162,7 +165,7 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
       } else {
         setError(
           failure.code === "hf_auth_required"
-            ? `${failure.message} Токен задаётся в Настройках.`
+            ? `${failure.message} ${t("models.errTokenSettings")}`
             : failure.message,
         );
         track(null);
@@ -201,7 +204,7 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
           {summary ? (
             <>
               <span className="font-mono">
-                {compactCount(summary.downloads)} загрузок
+                {t("models.downloads", { n: compactCount(summary.downloads) })}
               </span>
               <span>·</span>
               <span className="font-mono">{summary.likes} ♥</span>
@@ -218,7 +221,9 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
         {loading ? (
-          <div className="py-2 text-[11.5px] text-ink-3">Загружаем файлы…</div>
+          <div className="py-2 text-[11.5px] text-ink-3">
+            {t("models.loadingFiles")}
+          </div>
         ) : error ? (
           <div className="flex items-start gap-2 text-[11.5px] leading-relaxed text-[#DC2626]">
             <AlertCircle size={14} className="mt-0.5 shrink-0" />
@@ -226,12 +231,12 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
           </div>
         ) : groups.length === 0 ? (
           <div className="py-2 text-[11.5px] text-ink-3">
-            В этом репозитории нет GGUF-весов основной модели.
+            {t("models.noGguf")}
           </div>
         ) : (
           <>
             <div className="text-[10.5px] uppercase tracking-[0.08em] text-ink-3">
-              Кванты
+              {t("models.quants")}
             </div>
             <div className="mt-1.5 space-y-0.5">
               {groups.map((group) => {
@@ -264,11 +269,11 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
                     </span>
                     {quant?.status === "too_large" ? (
                       <span className="shrink-0 text-[9.5px] text-[#DC2626]">
-                        не поместится
+                        {t("models.wontFit")}
                       </span>
                     ) : quant?.recommended ? (
                       <span className="shrink-0 text-[10px] text-accent">
-                        рекомендуется
+                        {t("models.recommendedLower")}
                       </span>
                     ) : null}
                     <span className="shrink-0 font-mono text-[10.5px] text-ink-3">
@@ -281,13 +286,15 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
 
             {projectors.length > 0 ? (
               <div className="mt-3 flex items-center justify-between gap-3">
-                <span className="text-[11px] text-ink-3">Проектор</span>
+                <span className="text-[11px] text-ink-3">
+                  {t("models.projector")}
+                </span>
                 <Select
-                  label="Проектор"
+                  label={t("models.projector")}
                   value={mmproj}
                   onChange={setMmproj}
                   options={[
-                    { value: "", label: "Без проектора" },
+                    { value: "", label: t("models.noProjector") },
                     ...projectors.map((item) => ({
                       value: item.id,
                       label: item.label,
@@ -314,7 +321,7 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
                           : "text-ink-2",
                     )}
                   >
-                    {STATUS_LABEL[estimate.status]}
+                    {t(STATUS_KEY[estimate.status])}
                   </span>
                 </div>
               </div>
@@ -324,7 +331,8 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
               <div className="mt-3 border-t border-line pt-2.5">
                 <div className="flex items-baseline justify-between gap-3">
                   <span className="truncate text-[11px] text-ink-2">
-                    {PHASE_LABEL[progress.phase]} · {progress.filename.split("/").pop()}
+                    {t(PHASE_KEY[progress.phase])} ·{" "}
+                    {progress.filename.split("/").pop()}
                   </span>
                   <span className="font-mono text-[10.5px] text-ink-3">
                     {progress.percent.toFixed(0)}%
@@ -340,8 +348,10 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
                 </div>
                 <div className="mt-1.5 flex items-center justify-between gap-2">
                   <span className="font-mono text-[10px] text-ink-3">
-                    {formatBytes(progress.received)} из{" "}
-                    {formatBytes(progress.total)}
+                    {t("models.transfer", {
+                      received: formatBytes(progress.received),
+                      total: formatBytes(progress.total),
+                    })}
                   </span>
                   <div className="flex items-center gap-1.5">
                     <button
@@ -350,7 +360,7 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
                       className="flex h-6 items-center gap-1 rounded border border-line px-1.5 text-[10.5px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink"
                     >
                       <Pause size={10} />
-                      Пауза
+                      {t("models.pause")}
                     </button>
                     <button
                       type="button"
@@ -358,7 +368,7 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
                       className="flex h-6 items-center gap-1 rounded border border-line px-1.5 text-[10.5px] text-ink-3 transition-colors hover:bg-surface-3 hover:text-ink"
                     >
                       <X size={10} />
-                      Отмена
+                      {t("common.cancel")}
                     </button>
                   </div>
                 </div>
@@ -381,15 +391,13 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
           )}
         >
           {downloading
-            ? "Скачивание…"
+            ? t("models.downloading")
             : active
-              ? `${paused ? "Продолжить" : "Скачать"} ${estimate?.label ?? active.quantization} · ${formatBytes(active.sizeBytes)}`
-              : "Выберите квант"}
+              ? `${paused ? t("models.resume") : t("models.download")} ${estimate?.label ?? active.quantization} · ${formatBytes(active.sizeBytes)}`
+              : t("models.selectQuant")}
         </button>
         <div className="mt-2 text-center text-[10px] text-ink-3">
-          {paused
-            ? "Загрузка приостановлена, часть файла сохранена."
-            : "Файлы сохраняются в папку приложения."}
+          {paused ? t("models.pausedHint") : t("models.saveHint")}
         </div>
       </div>
     </div>

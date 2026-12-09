@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { AlertCircle, Check, Copy, FileText, Pencil, RefreshCw, X } from "lucide-react";
 import { CompanionSlot } from "@/components/CompanionSlot";
+import { useT } from "@/i18n";
 import type { ChatMessage } from "@/ipc/contracts";
 import { cn } from "@/lib/cn";
 import { useUi, type ToolStep } from "@/store/ui";
@@ -49,8 +50,9 @@ function FlightCompanion({
 }
 
 function ThinkingDots() {
+  const t = useT();
   return (
-    <span className="inline-flex items-center gap-1 py-1" aria-label="Модель думает">
+    <span className="inline-flex items-center gap-1 py-1" aria-label={t("chat.modelThinking")}>
       {[0, 1, 2].map((index) => (
         <motion.span
           key={index}
@@ -71,6 +73,7 @@ function MessageActions({
   onRegenerate: () => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const t = useT();
   return (
     <div className="mt-1.5 flex items-center gap-3">
       <button
@@ -83,7 +86,7 @@ function MessageActions({
         className="flex items-center gap-1 text-[10.5px] text-ink-3 transition-colors hover:text-ink"
       >
         {copied ? <Check size={11} /> : <Copy size={11} />}
-        {copied ? "Скопировано" : "Копировать"}
+        {copied ? t("common.copied") : t("common.copy")}
       </button>
       <button
         type="button"
@@ -91,7 +94,7 @@ function MessageActions({
         className="flex items-center gap-1 text-[10.5px] text-ink-3 transition-colors hover:text-ink"
       >
         <RefreshCw size={11} />
-        Перегенерировать
+        {t("chat.regenerate")}
       </button>
     </div>
   );
@@ -113,6 +116,7 @@ function AssistantRow({
   const live = useUi((state) =>
     state.streaming?.assistantId === message.id ? state.streaming : null,
   );
+  const t = useT();
   const toolStatus = steps.at(-1)?.status;
   const chatState = live
     ? message.content
@@ -149,7 +153,7 @@ function AssistantRow({
           />
         ) : null}
         {steps.length ? (
-          <div className="mb-2 space-y-1.5" aria-label="Шаги инструментов">
+          <div className="mb-2 space-y-1.5" aria-label={t("chat.toolSteps")}>
             {steps.map((step) => <ToolCard key={`${step.streamId}:${step.callId}`} step={step} />)}
           </div>
         ) : null}
@@ -160,10 +164,12 @@ function AssistantRow({
         ) : null}
         {!streaming && (tokPerSec || ttft) ? (
           <div className="mt-2 font-mono text-[10px] text-ink-3">
-            {tokPerSec ? `${tokPerSec.toFixed(1)} tok/s` : null}
+            {tokPerSec ? `${tokPerSec.toFixed(1)} ${t("common.tokensPerSecond")}` : null}
             {tokPerSec && ttft ? " · " : null}
-            {ttft ? `TTFT ${Math.round(ttft)} ms` : null}
-            {message.completionTokens ? ` · ${message.completionTokens} tok` : null}
+            {ttft ? t("chat.ttft", { ms: Math.round(ttft) }) : null}
+            {message.completionTokens
+              ? ` · ${message.completionTokens} ${t("common.tokensShort")}`
+              : null}
           </div>
         ) : null}
         {last && !streaming && message.content ? (
@@ -187,6 +193,7 @@ function UserRow({
   const [draft, setDraft] = useState(message.content);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
+  const t = useT();
 
   const save = async () => {
     const value = draft.trim();
@@ -234,7 +241,7 @@ function UserRow({
                 value={draft}
                 rows={Math.min(8, Math.max(2, draft.split("\n").length))}
                 autoFocus
-                aria-label="Изменить сообщение"
+                aria-label={t("chat.editMessage")}
                 onChange={(event) => setDraft(event.target.value)}
                 className="block w-full resize-y rounded border border-line bg-surface-1 px-2 py-1.5 text-[13px] leading-relaxed text-ink focus:border-line-strong focus:outline-none focus-visible:ring-1 focus-visible:ring-accent/35"
               />
@@ -247,7 +254,7 @@ function UserRow({
                   }}
                   className="h-6 rounded px-2 text-[10.5px] text-ink-3 hover:bg-surface-3 hover:text-ink"
                 >
-                  Отмена
+                  {t("common.cancel")}
                 </button>
                 <button
                   type="button"
@@ -256,7 +263,7 @@ function UserRow({
                   onClick={() => void save()}
                   className="h-6 rounded bg-accent px-2.5 text-[10.5px] text-white hover:bg-accent-hover disabled:opacity-50"
                 >
-                  {busy ? "Отправляю…" : "Отправить"}
+                  {busy ? t("chat.sending") : t("chat.send")}
                 </button>
               </div>
             </div>
@@ -279,7 +286,7 @@ function UserRow({
               className="flex items-center gap-1 text-[10.5px] text-ink-3 hover:text-ink"
             >
               {copied ? <Check size={11} /> : <Copy size={11} />}
-              {copied ? "Скопировано" : "Копировать"}
+              {copied ? t("common.copied") : t("common.copy")}
             </button>
             <button
               type="button"
@@ -292,7 +299,7 @@ function UserRow({
               className="flex items-center gap-1 text-[10.5px] text-ink-3 hover:text-ink disabled:opacity-40"
             >
               <Pencil size={11} />
-              Изменить
+              {t("common.edit")}
             </button>
           </div>
         ) : null}
@@ -314,6 +321,7 @@ export function ChatView() {
   const stickRef = useRef(true);
   const dragDepth = useRef(0);
   const [dragging, setDragging] = useState(false);
+  const t = useT();
 
   useEffect(() => {
     const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
@@ -364,9 +372,9 @@ export function ChatView() {
     .reverse()
     .find((message) => message.role === "assistant")?.id;
   const streamSteps = steps.filter((step) => step.streamId === streaming?.streamId);
-  const streamLabel = streamSteps.some((step) => step.status === "waiting") ? "Ждёт подтверждения…"
-    : streamSteps.some((step) => step.status === "running") ? "Выполняет инструмент…"
-    : streaming?.reasoning ? "Размышляет…" : "Печатает…";
+  const streamLabel = streamSteps.some((step) => step.status === "waiting") ? t("chat.awaitingApproval")
+    : streamSteps.some((step) => step.status === "running") ? t("chat.runningTool")
+    : streaming?.reasoning ? t("chat.reasoning") : t("chat.typing");
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -423,7 +431,7 @@ export function ChatView() {
                 <button
                   type="button"
                   onClick={dismissChatError}
-                  aria-label="Скрыть ошибку"
+                  aria-label={t("chat.dismissError")}
                   className="shrink-0 text-ink-3 hover:text-ink"
                 >
                   <X size={12} />
@@ -447,7 +455,7 @@ export function ChatView() {
                       "text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink",
                     )}
                   >
-                    Остановить
+                    {t("chat.stop")}
                   </button>
                 </div>
               ) : null}
@@ -457,7 +465,7 @@ export function ChatView() {
         </>
       )}
       <span className="sr-only" aria-live="polite">
-        {streaming ? "Генерация ответа" : ""}
+        {streaming ? t("chat.generatingResponse") : ""}
       </span>
       {dragging ? (
         <div
@@ -466,10 +474,10 @@ export function ChatView() {
         >
           <div className="rounded-lg border border-line-strong bg-surface-1 px-6 py-4 text-center shadow-2xl">
             <div className="text-[13px] font-medium text-ink">
-              Отпустите, чтобы прикрепить
+              {t("chat.dropToAttach")}
             </div>
             <div className="mt-1 text-[11px] text-ink-3">
-              PNG, JPEG, WebP или текстовый файл
+              {t("chat.dropFormats")}
             </div>
           </div>
         </div>

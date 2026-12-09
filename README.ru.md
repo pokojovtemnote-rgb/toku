@@ -8,8 +8,9 @@
 ![Tauri](https://img.shields.io/badge/Tauri-v2-24C8DB?logo=tauri&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![License](https://img.shields.io/badge/License-MIT-3DA639?logo=opensourceinitiative&logoColor=white)
+[![CI](https://github.com/pokojovtemnote-rgb/toku/actions/workflows/ci.yml/badge.svg)](https://github.com/pokojovtemnote-rgb/toku/actions/workflows/ci.yml)
 
-[![Скачать v0.1.0](https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C-v0.1.0-5e6ad2?logo=github&logoColor=white)](https://github.com/pokojovtemnote-rgb/toku/releases/tag/v0.1.0)
+[![Скачать v0.2.0](https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C-v0.2.0-5e6ad2?logo=github&logoColor=white)](https://github.com/pokojovtemnote-rgb/toku/releases/tag/v0.2.0)
 
 **Локальный AI-десктоп. Ваши модели, ваша машина, ваши данные.**
 
@@ -31,24 +32,24 @@ Toku — это десктопная AI-студия: запускает GGUF-м
 
 | Чат с рассуждениями | Model Hub |
 |---|---|
-| ![Чат](docs/screenshots/01-chat.png) | ![Model Hub](docs/screenshots/02-model-hub.png) |
+| ![Чат](docs/screenshots/ru/01-chat.png) | ![Model Hub](docs/screenshots/ru/02-model-hub.png) |
 
 **Агентские инструменты** — inline-diff с откатом и подтверждение команд терминала.
 
-![Агентские инструменты](docs/screenshots/04-agent-tools.png)
+![Агентские инструменты](docs/screenshots/ru/04-agent-tools.png)
 
 **Палитра команд (`Ctrl+K`)** — быстрый переход к чатам, моделям, настройкам и действиям в workspace.
 
-![Палитра команд](docs/screenshots/03-command-palette.png)
+![Палитра команд](docs/screenshots/ru/03-command-palette.png)
 
 ## Скачать
 
-Готовые сборки для Windows — в разделе [Releases](https://github.com/pokojovtemnote-rgb/toku/releases/tag/v0.1.0):
+Готовые сборки для Windows — в разделе [Releases](https://github.com/pokojovtemnote-rgb/toku/releases/tag/v0.2.0):
 
 | Платформа | Пакет |
 |---|---|
-| Windows 10/11 x64 | [Toku_0.1.0_x64-setup.exe](https://github.com/pokojovtemnote-rgb/toku/releases/download/v0.1.0/Toku_0.1.0_x64-setup.exe) — рекомендуемый установщик |
-| Windows 10/11 x64 | [Toku_0.1.0_x64_en-US.msi](https://github.com/pokojovtemnote-rgb/toku/releases/download/v0.1.0/Toku_0.1.0_x64_en-US.msi) — MSI для централизованной установки |
+| Windows 10/11 x64 | [Toku_0.2.0_x64-setup.exe](https://github.com/pokojovtemnote-rgb/toku/releases/download/v0.2.0/Toku_0.2.0_x64-setup.exe) — рекомендуемый установщик |
+| Windows 10/11 x64 | [Toku_0.2.0_x64_en-US.msi](https://github.com/pokojovtemnote-rgb/toku/releases/download/v0.2.0/Toku_0.2.0_x64_en-US.msi) — MSI для централизованной установки |
 
 Сборок под macOS и Linux пока нет. Установщик для Windows не подписан, поэтому SmartScreen может показать «Windows защитила ваш компьютер» — нажмите **Подробнее → Выполнить в любом случае**. Если не доверяете готовым бинарникам, соберите приложение из исходников.
 

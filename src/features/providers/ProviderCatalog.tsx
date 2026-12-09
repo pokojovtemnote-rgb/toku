@@ -17,6 +17,7 @@ import type {
   ProviderProtocol,
 } from "@/ipc/contracts";
 import { ipc, toAppError } from "@/ipc/client";
+import { useT } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { spring } from "@/lib/motion";
 import { useUi } from "@/store/ui";
@@ -44,7 +45,9 @@ function ProviderDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const [name, setName] = useState(profile?.name ?? preset.name);
+  const t = useT();
+  const presetName = preset.labelKey ? t(preset.labelKey) : preset.name;
+  const [name, setName] = useState(profile?.name ?? presetName);
   const [baseUrl, setBaseUrl] = useState(profile?.baseUrl ?? preset.baseUrl);
   const [protocol, setProtocol] = useState<ProviderProtocol>(
     profile?.protocol ?? preset.protocol,
@@ -96,7 +99,7 @@ function ProviderDialog({
       if (result.models.length === 0) {
         setWarning(
           result.warning ??
-            "Провайдер не вернул список моделей. Добавьте modelId вручную.",
+            t("providers.error.noModels"),
         );
       }
     } catch (cause) {
@@ -126,11 +129,11 @@ function ProviderDialog({
 
   const save = async () => {
     if (!baseUrl.trim()) {
-      setError("Укажите Base URL.");
+      setError(t("providers.error.baseUrl"));
       return;
     }
     if (needsKey && !apiKey.trim() && !hasStoredKey && !preset.keyless) {
-      setError("Введите API-ключ.");
+      setError(t("providers.error.apiKey"));
       return;
     }
     setSaving(true);
@@ -139,7 +142,7 @@ function ProviderDialog({
       await ipc.providerSave({
         id: profile?.id ?? null,
         preset: preset.id,
-        name: name.trim() || preset.name,
+        name: name.trim() || presetName,
         baseUrl: baseUrl.trim().replace(/\/+$/, ""),
         protocol,
         apiKey: apiKey.trim() ? apiKey.trim() : null,
@@ -205,7 +208,7 @@ function ProviderDialog({
             <ProviderIcon preset={preset} size={18} />
           </span>
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[13px] text-ink">{preset.name}</div>
+            <div className="truncate text-[13px] text-ink">{presetName}</div>
             <div className="truncate text-[10.5px] text-ink-3">
               {protocol === "anthropic" ? "Anthropic Messages API" : "OpenAI-compatible API"}
             </div>
@@ -213,7 +216,7 @@ function ProviderDialog({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Закрыть"
+            aria-label={t("common.close")}
             className="grid h-6 w-6 place-items-center rounded text-ink-3 hover:bg-surface-3 hover:text-ink"
           >
             <X size={14} />
@@ -222,11 +225,11 @@ function ProviderDialog({
 
         <div className="space-y-4 px-4 py-4">
           <label className="block">
-            <span className="text-[11px] text-ink-3">Название</span>
+            <span className="text-[11px] text-ink-3">{t("common.name")}</span>
             <input
               ref={nameRef}
               value={name}
-              aria-label="Название провайдера"
+              aria-label={t("providers.dialog.nameAria")}
               onChange={(event) => setName(event.target.value)}
               className="mt-1 h-8 w-full rounded border border-line bg-surface-2 px-2.5 text-[12px] text-ink outline-none focus:border-line-strong"
             />
@@ -245,7 +248,9 @@ function ProviderDialog({
 
           {preset.id === "custom" ? (
             <div>
-              <span className="text-[11px] text-ink-3">Протокол</span>
+              <span className="text-[11px] text-ink-3">
+                {t("providers.dialog.protocol")}
+              </span>
               <div className="mt-1 inline-flex h-8 items-center gap-0.5 rounded-md border border-line bg-surface-2 p-0.5">
                 {(["openai", "anthropic"] as const).map((value) => (
                   <button
@@ -269,20 +274,21 @@ function ProviderDialog({
 
           <label className="block">
             <span className="text-[11px] text-ink-3">
-              API-ключ{needsKey ? "" : " (необязательно)"}
+              {t("providers.dialog.apiKey")}
+              {needsKey ? "" : t("providers.dialog.optionalSuffix")}
             </span>
             <div className="relative mt-1">
               <input
                 type={showKey ? "text" : "password"}
                 value={apiKey}
-                aria-label="API-ключ"
+                aria-label={t("providers.dialog.apiKey")}
                 onChange={(event) => setApiKey(event.target.value)}
                 placeholder={
                   hasStoredKey
-                    ? "Ключ сохранён — оставьте пустым, чтобы не менять"
+                    ? t("providers.dialog.keyStored")
                     : needsKey
                       ? "sk-…"
-                      : "Не требуется для локального сервера"
+                      : t("providers.dialog.keyNotRequired")
                 }
                 autoComplete="off"
                 spellCheck={false}
@@ -291,15 +297,18 @@ function ProviderDialog({
               <button
                 type="button"
                 onClick={() => setShowKey((value) => !value)}
-                aria-label={showKey ? "Скрыть ключ" : "Показать ключ"}
+                aria-label={
+                  showKey
+                    ? t("providers.dialog.hideKey")
+                    : t("providers.dialog.showKey")
+                }
                 className="absolute right-1 top-1 grid h-6 w-6 place-items-center rounded text-ink-3 hover:text-ink"
               >
                 {showKey ? <EyeOff size={12} /> : <Eye size={12} />}
               </button>
             </div>
             <span className="mt-1 block text-[10px] leading-relaxed text-ink-3">
-              Ключ хранится в системном хранилище ОС и уходит только напрямую в API
-              провайдера.
+              {t("providers.dialog.keyNote")}
             </span>
           </label>
 
@@ -314,10 +323,10 @@ function ProviderDialog({
               {testing ? (
                 <Loader2 size={12} className="animate-spin" />
               ) : null}
-              {testing ? "Проверяю…" : "Проверить и загрузить модели"}
+              {testing ? t("providers.dialog.testing") : t("providers.dialog.test")}
             </button>
             <span className="font-mono text-[10px] text-ink-3">
-              {enabled.length} выбрано
+              {t("providers.dialog.selected", { n: enabled.length })}
             </span>
           </div>
 
@@ -343,7 +352,7 @@ function ProviderDialog({
                   <input
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
-                    placeholder="Поиск по моделям"
+                    placeholder={t("providers.dialog.searchModels")}
                     className="h-7 w-full rounded border border-line bg-surface-2 pl-7 pr-2 text-[11px] text-ink outline-none focus:border-line-strong"
                   />
                 </label>
@@ -365,7 +374,7 @@ function ProviderDialog({
               <div className="mt-2 max-h-[180px] overflow-y-auto rounded border border-line">
                 {visibleModels.length === 0 ? (
                   <div className="px-2.5 py-3 text-[11px] text-ink-3">
-                    Модели не загружены. Добавьте ID вручную.
+                    {t("providers.dialog.noModels")}
                   </div>
                 ) : (
                   visibleModels.map((model) => {
@@ -406,7 +415,7 @@ function ProviderDialog({
                       addManual();
                     }
                   }}
-                  placeholder="Добавить modelId вручную"
+                  placeholder={t("providers.dialog.manualPlaceholder")}
                   spellCheck={false}
                   className="h-7 min-w-0 flex-1 rounded border border-line bg-surface-2 px-2 font-mono text-[10.5px] text-ink outline-none focus:border-line-strong"
                 />
@@ -415,7 +424,7 @@ function ProviderDialog({
                   onClick={addManual}
                   disabled={!manual.trim()}
                   className="grid h-7 w-7 place-items-center rounded border border-line text-ink-3 hover:text-ink disabled:opacity-40"
-                  aria-label="Добавить модель"
+                  aria-label={t("providers.dialog.addModel")}
                 >
                   <Plus size={12} />
                 </button>
@@ -432,7 +441,7 @@ function ProviderDialog({
                       <button
                         type="button"
                         onClick={() => toggle(id)}
-                        aria-label={`Убрать ${id}`}
+                        aria-label={t("providers.dialog.removeModel", { id })}
                         className="text-ink-3 hover:text-ink"
                       >
                         <X size={9} />
@@ -454,7 +463,7 @@ function ProviderDialog({
               className="flex h-7 items-center gap-1.5 rounded px-2 text-[11px] text-[#F87171] transition-colors hover:bg-[#DC2626]/10 disabled:opacity-50"
             >
               <Trash2 size={12} />
-              Отключить
+              {t("providers.dialog.disconnect")}
             </button>
           ) : (
             <span />
@@ -465,7 +474,7 @@ function ProviderDialog({
               onClick={onClose}
               className="h-7 rounded px-2.5 text-[11px] text-ink-3 hover:text-ink"
             >
-              Отмена
+              {t("common.cancel")}
             </button>
             <button
               type="button"
@@ -473,7 +482,7 @@ function ProviderDialog({
               disabled={saving}
               className="h-7 rounded bg-accent px-3 text-[11px] text-white transition-colors hover:bg-accent-hover disabled:opacity-60"
             >
-              {saving ? "Сохраняю…" : "Сохранить"}
+              {saving ? t("common.saving") : t("common.save")}
             </button>
           </div>
         </div>
@@ -489,6 +498,7 @@ export function ProviderCatalog() {
     preset: ProviderPreset;
     profile: ProviderProfile | null;
   } | null>(null);
+  const t = useT();
 
   const refresh = async () => {
     try {
@@ -512,7 +522,7 @@ export function ProviderCatalog() {
       {connected.length > 0 ? (
         <div className="mb-4">
           <div className="mb-1.5 text-[10px] uppercase tracking-[0.08em] text-ink-3">
-            Подключены
+            {t("providers.connected")}
           </div>
           <div className="rounded-md border border-line">
             {connected.map(({ preset, profile }) => (
@@ -539,7 +549,9 @@ export function ProviderCatalog() {
                       profile!.hasKey || preset.keyless ? "bg-[#34D399]" : "bg-[#FBBF24]",
                     )}
                   />
-                  {profile!.enabledModels.length} моделей
+                  {t("providers.modelsCount", {
+                    n: profile!.enabledModels.length,
+                  })}
                 </span>
                 <ChevronRight size={13} className="shrink-0 text-ink-3" />
               </button>
@@ -549,7 +561,7 @@ export function ProviderCatalog() {
       ) : null}
 
       <div className="mb-1.5 text-[10px] uppercase tracking-[0.08em] text-ink-3">
-        Каталог
+        {t("providers.catalog")}
       </div>
       <div className="grid grid-cols-2 gap-1.5">
         {PROVIDER_PRESETS.filter(
@@ -567,7 +579,7 @@ export function ProviderCatalog() {
             </span>
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[11.5px] text-ink-2">
-                {preset.name}
+                {preset.labelKey ? t(preset.labelKey) : preset.name}
               </span>
               <span className="block truncate text-[9.5px] text-ink-3">
                 {preset.protocol === "anthropic" ? "Anthropic" : "OpenAI-compatible"}
@@ -579,8 +591,7 @@ export function ProviderCatalog() {
       </div>
 
       <p className="mt-2 text-[10.5px] leading-relaxed text-ink-3">
-        Запросы идут напрямую с этой машины на Base URL провайдера. Toku не
-        использует прокси и не отправляет ключи на свои серверы.
+        {t("providers.footer")}
       </p>
 
       <AnimatePresence>

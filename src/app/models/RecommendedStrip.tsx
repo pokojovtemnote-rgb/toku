@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { Pause, Play, X } from "lucide-react";
+import { useT } from "@/i18n";
+import type { ModelsKey } from "@/i18n/models";
 import { ipc, isTauri, toAppError } from "@/ipc/client";
 import type { DownloadRequest, FitStatus, RecommendedModel } from "@/ipc/contracts";
 import { cn } from "@/lib/cn";
@@ -7,14 +9,37 @@ import { useUi } from "@/store/ui";
 import { formatBytes, repoName, visibleGroups } from "./format";
 import { ModelBrandIcon } from "./ModelBrandIcon";
 
-const STATUS_LABEL: Record<FitStatus, string> = {
-  fits_vram: "влезает в VRAM",
-  moe_offload: "MoE-оффлоад",
-  partial_ram: "часть в RAM",
-  too_large: "не поместится",
+const STATUS_KEY: Record<FitStatus, ModelsKey> = {
+  fits_vram: "models.fit.fitsVram",
+  moe_offload: "models.fit.moeOffload",
+  partial_ram: "models.fit.partialRam",
+  too_large: "models.fit.tooLarge",
+};
+
+const RECOMMENDED_KEYS: Record<
+  string,
+  { name: ModelsKey; reason: ModelsKey }
+> = {
+  "qwen/qwen3-4b-gguf": {
+    name: "models.recommended.qwen3.name",
+    reason: "models.recommended.qwen3.reason",
+  },
+  "unsloth/gemma-3-4b-it-gguf": {
+    name: "models.recommended.gemma3.name",
+    reason: "models.recommended.gemma3.reason",
+  },
+  "bartowski/deepseek-coder-v2-lite-instruct-gguf": {
+    name: "models.recommended.deepseekCoder.name",
+    reason: "models.recommended.deepseekCoder.reason",
+  },
+  "unsloth/qwen3-vl-4b-instruct-gguf": {
+    name: "models.recommended.qwen3vl.name",
+    reason: "models.recommended.qwen3vl.reason",
+  },
 };
 
 export function RecommendedStrip() {
+  const t = useT();
   const [items, setItems] = useState<RecommendedModel[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -61,7 +86,7 @@ export function RecommendedStrip() {
       const group =
         groups.find((candidate) => candidate.sizeBytes === item.sizeBytes) ??
         groups[0];
-      if (!group) throw new Error("В репозитории не найден полный квант.");
+      if (!group) throw new Error(t("models.errNoQuant"));
       const request: DownloadRequest = {
         repo: item.repo,
         files: group.files.map((file) => file.filename),
@@ -103,7 +128,7 @@ export function RecommendedStrip() {
   return (
     <div className="mt-3 shrink-0 px-6">
       <div className="text-[10.5px] uppercase tracking-[0.08em] text-ink-3">
-        Подобрано под ваш ПК
+        {t("models.forYourPc")}
       </div>
       <div className="mt-1.5 grid grid-cols-2 gap-1.5">
         {items.slice(0, 4).map((item) => {
@@ -111,6 +136,7 @@ export function RecommendedStrip() {
           const percent = active ? Math.round(download.percent) : 0;
           const speed = active ? formatBytes(download.bytesPerSec) : "";
           const tooLarge = item.status === "too_large";
+          const keys = RECOMMENDED_KEYS[item.repo.toLowerCase()];
           return (
             <div
               key={item.repo}
@@ -120,11 +146,11 @@ export function RecommendedStrip() {
               <div className="flex min-w-0 items-center gap-2">
                 <ModelBrandIcon name={repoName(item.repo)} size={16} />
                 <span className="truncate text-[11.5px] text-ink">
-                  {item.name}
+                  {keys ? t(keys.name) : item.name}
                 </span>
               </div>
               <p className="mt-1 line-clamp-2 min-h-[2.4em] text-[10.5px] leading-[1.35] text-ink-3">
-                {item.reason}
+                {keys ? t(keys.reason) : item.reason}
               </p>
 
               {active ? (
@@ -132,13 +158,15 @@ export function RecommendedStrip() {
                   <div className="flex items-center justify-between gap-1.5">
                     <span className="min-w-0 truncate font-mono text-[9.5px] tabular-nums text-ink-2">
                       {downloadPaused
-                        ? "Пауза"
-                        : `${percent}% · ${speed}/с`}
+                        ? t("models.pause")
+                        : `${percent}% · ${speed}${t("common.perSecond")}`}
                     </span>
                     <span className="flex shrink-0 items-center gap-0.5">
                       <button
                         type="button"
-                        aria-label={downloadPaused ? "Продолжить" : "Пауза"}
+                        aria-label={
+                          downloadPaused ? t("models.resume") : t("models.pause")
+                        }
                         onClick={() =>
                           downloadPaused ? install(item) : pause()
                         }
@@ -152,7 +180,7 @@ export function RecommendedStrip() {
                       </button>
                       <button
                         type="button"
-                        aria-label="Отменить загрузку"
+                        aria-label={t("models.cancelDownload")}
                         onClick={cancel}
                         className="flex h-5 w-5 items-center justify-center rounded border border-line text-ink-3 transition-colors hover:bg-surface-3 hover:text-ink"
                       >
@@ -179,7 +207,7 @@ export function RecommendedStrip() {
                         tooLarge ? "text-[#DC2626]" : "text-ink-3",
                       )}
                     >
-                      {tooLarge ? "Не поместится" : STATUS_LABEL[item.status]}
+                      {tooLarge ? t("models.wontFit") : t(STATUS_KEY[item.status])}
                     </span>
                   </span>
                   <button
@@ -192,7 +220,7 @@ export function RecommendedStrip() {
                       "disabled:cursor-default disabled:opacity-50",
                     )}
                   >
-                    Скачать
+                    {t("models.download")}
                   </button>
                 </div>
               )}

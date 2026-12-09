@@ -2,6 +2,7 @@ import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { AlertCircle, X } from "lucide-react";
 import { CompanionSlot } from "@/components/CompanionSlot";
+import { useT } from "@/i18n";
 import { ipc, toAppError } from "@/ipc/client";
 import type { DeleteReport, LocalModel } from "@/ipc/contracts";
 import { spring } from "@/lib/motion";
@@ -20,6 +21,7 @@ export function DeleteModelDialog({
   onClose,
   onDeleted,
 }: DeleteModelDialogProps) {
+  const t = useT();
   const [busy, setBusy] = useState(false);
   const [scared, setScared] = useState(false);
   const [report, setReport] = useState<DeleteReport | null>(null);
@@ -76,7 +78,7 @@ export function DeleteModelDialog({
                     id="delete-model-title"
                     className="text-[13px] text-ink"
                   >
-                    Удалить модель?
+                    {t("models.deleteTitle")}
                   </div>
                   <div className="mt-0.5 truncate text-[11.5px] text-ink-3">
                     {displayName(model.name)}
@@ -87,7 +89,7 @@ export function DeleteModelDialog({
                 type="button"
                 onClick={onClose}
                 disabled={busy}
-                aria-label="Закрыть"
+                aria-label={t("common.close")}
                 className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-ink-3 transition-colors hover:bg-surface-3 hover:text-ink disabled:opacity-50"
               >
                 <X size={14} />
@@ -100,8 +102,9 @@ export function DeleteModelDialog({
                   <div className="flex items-start gap-2 text-[11.5px] leading-relaxed text-[#DC2626]">
                     <AlertCircle size={14} className="mt-0.5 shrink-0" />
                     <span>
-                      Удалено не всё: {report.remainingPaths.length} файл(ов)
-                      остались на диске. Запись в библиотеке сохранена.
+                      {t("models.deletePartial", {
+                        n: report.remainingPaths.length,
+                      })}
                     </span>
                   </div>
                   <ul className="mt-2 max-h-28 space-y-1 overflow-y-auto font-mono text-[10px] leading-relaxed break-all text-ink-3">
@@ -114,15 +117,15 @@ export function DeleteModelDialog({
                     onClick={onClose}
                     className="mt-4 h-8 w-full rounded-md border border-line text-[12px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink"
                   >
-                    Понятно
+                    {t("models.gotIt")}
                   </button>
                 </div>
               ) : (
                 <>
                   <p className="text-[11.5px] leading-relaxed text-ink-3">
-                    Файлы занимают {formatBytes(model.sizeBytes)}. Удаление с
-                    диска освободит это место. «Убрать из библиотеки» оставит
-                    файлы на месте.
+                    {t("models.deleteBody", {
+                      size: formatBytes(model.sizeBytes),
+                    })}
                   </p>
                   {error ? (
                     <div className="mt-2 flex items-start gap-1.5 text-[11.5px] leading-relaxed text-[#DC2626]">
@@ -142,8 +145,10 @@ export function DeleteModelDialog({
                       className="h-8 rounded-md border border-[#DC2626]/40 px-3 text-[12px] text-[#DC2626] transition-colors hover:bg-[#DC2626]/10 disabled:opacity-50"
                     >
                       {busy
-                        ? "Удаляем…"
-                        : `Удалить файлы с диска · ${formatBytes(model.sizeBytes)}`}
+                        ? t("models.deleting")
+                        : t("models.deleteFiles", {
+                            size: formatBytes(model.sizeBytes),
+                          })}
                     </button>
                     <button
                       type="button"
@@ -151,7 +156,7 @@ export function DeleteModelDialog({
                       onClick={() => run(false)}
                       className="h-8 rounded-md border border-line px-3 text-[12px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink disabled:opacity-50"
                     >
-                      Убрать из библиотеки
+                      {t("models.removeFromLibrary")}
                     </button>
                     <button
                       type="button"
@@ -159,7 +164,7 @@ export function DeleteModelDialog({
                       onClick={onClose}
                       className="h-8 text-[11.5px] text-ink-3 transition-colors hover:text-ink-2 disabled:opacity-50"
                     >
-                      Отмена
+                      {t("common.cancel")}
                     </button>
                   </div>
                 </>

@@ -4,6 +4,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import "highlight.js/styles/github-dark.css";
+import { useT } from "@/i18n";
 
 function CodeBlock({
   className,
@@ -14,6 +15,7 @@ function CodeBlock({
 }) {
   const ref = useRef<HTMLElement>(null);
   const [copied, setCopied] = useState(false);
+  const t = useT();
   const language = className?.replace("language-", "") || "code";
 
   const copy = async () => {
@@ -34,11 +36,11 @@ function CodeBlock({
         <button
           type="button"
           onClick={copy}
-          aria-label={copied ? "Скопировано" : "Копировать код"}
+          aria-label={copied ? t("common.copied") : t("chat.copyCode")}
           className="flex items-center gap-1 text-[10px] text-ink-3 transition-colors hover:text-ink"
         >
           {copied ? <Check size={11} /> : <Copy size={11} />}
-          {copied ? "Скопировано" : "Копировать"}
+          {copied ? t("common.copied") : t("common.copy")}
         </button>
       </div>
       <pre className="max-h-[520px] overflow-auto p-3 text-[11.5px] leading-[1.6]">

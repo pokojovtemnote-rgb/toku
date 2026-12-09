@@ -29,6 +29,7 @@ pub struct Settings {
     #[serde(default)]
     pub onboarding_completed: bool,
     pub ui_scale: String,
+    pub language: Option<String>,
 }
 
 impl Default for Settings {
@@ -43,6 +44,7 @@ impl Default for Settings {
             hf_token: String::new(),
             onboarding_completed: false,
             ui_scale: "normal".into(),
+            language: None,
         }
     }
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
+import { useT } from "@/i18n";
 
 const WORD = ["T", "o", "k", "u"];
 const BODY = { width: 96, height: 84 };
@@ -17,6 +18,7 @@ function pacedSpring(
 
 export function TokuIntro({ onDone }: { onDone: () => void }) {
   const reduced = useReducedMotion();
+  const t = useT();
   const pace =
     import.meta.env.DEV && sessionStorage.getItem("toku.intro.slow") === "1" ? 8 : 1;
   const [phase, setPhase] = useState<"letters" | "morph" | "hello">("letters");
@@ -193,20 +195,20 @@ export function TokuIntro({ onDone }: { onDone: () => void }) {
           className="absolute inset-x-0 top-[calc(50%+64px)] flex flex-col items-center text-center"
         >
           <div className="text-[19px] font-medium tracking-[-0.02em] text-ink">
-            Привет, я Toku
+            {t("onboarding.introHello")}
           </div>
           <button
             type="button"
             onClick={finish}
             className="mt-4 h-8 rounded-md border border-line-strong px-3.5 text-[12px] text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
           >
-            Начать
+            {t("onboarding.start")}
           </button>
         </motion.div>
       ) : null}
 
       <div className="absolute bottom-6 text-[10.5px] text-ink-3">
-        {stage === "hello" ? "Enter — начать" : "Клик, Space или Esc — пропустить"}
+        {stage === "hello" ? t("onboarding.enterToStart") : t("onboarding.clickToSkip")}
       </div>
     </div>
   );

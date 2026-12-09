@@ -13,19 +13,21 @@ import {
   X,
 } from "lucide-react";
 import type { ChatAttachment } from "@/ipc/contracts";
+import { tr, useT } from "@/i18n";
+import type { ChatKey } from "@/i18n/chat";
 import { cn } from "@/lib/cn";
 import { snap } from "@/lib/motion";
 import { useUi, type ToolId } from "@/store/ui";
 
 const TOOLS: Array<{
   id: ToolId;
-  label: string;
+  labelKey: ChatKey;
   icon: React.ComponentType<{ size?: number; strokeWidth?: number }>;
 }> = [
-  { id: "web", label: "Web", icon: Globe2 },
-  { id: "files", label: "Файлы", icon: FolderTree },
-  { id: "terminal", label: "Терминал", icon: SquareTerminal },
-  { id: "mcp", label: "MCP", icon: Plug },
+  { id: "web", labelKey: "chat.tool.web", icon: Globe2 },
+  { id: "files", labelKey: "chat.tool.files", icon: FolderTree },
+  { id: "terminal", labelKey: "chat.tool.terminal", icon: SquareTerminal },
+  { id: "mcp", labelKey: "chat.tool.mcp", icon: Plug },
 ];
 
 const MAX_IMAGES = 4;
@@ -41,12 +43,12 @@ function shortName(path: string): string {
 function readImage(file: File): Promise<ChatAttachment> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Не удалось прочитать изображение."));
+    reader.onerror = () => reject(new Error(tr("chat.readImageFailed")));
     reader.onload = () => {
       const result = String(reader.result ?? "");
       const comma = result.indexOf(",");
       if (comma < 0) {
-        reject(new Error("Не удалось прочитать изображение."));
+        reject(new Error(tr("chat.readImageFailed")));
         return;
       }
       resolve({
@@ -64,7 +66,7 @@ function readImage(file: File): Promise<ChatAttachment> {
 function readText(file: File): Promise<ChatAttachment> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error(`Не удалось прочитать ${file.name}.`));
+    reader.onerror = () => reject(new Error(tr("chat.readTextFailed", { name: file.name })));
     reader.onload = () => {
       resolve({
         id: crypto.randomUUID(),
@@ -112,6 +114,7 @@ export function Composer() {
   const supportsVision = activeTarget?.supportsVision ?? false;
   const images = attachments.filter((item) => item.kind === "image");
   const visionBlocked = images.length > 0 && !supportsVision;
+  const t = useT();
 
   useEffect(() => {
     textareaRef.current?.focus();
@@ -149,7 +152,7 @@ export function Composer() {
   const addFiles = async (files: File[]) => {
     const candidates = files.filter((file) => isImage(file) || isTextFile(file));
     if (candidates.length === 0) {
-      setAttachError("Можно прикрепить изображение или текстовый файл.");
+      setAttachError(t("chat.attachHint"));
       return;
     }
     setAttachError(null);
@@ -159,34 +162,34 @@ export function Composer() {
     for (const file of candidates) {
       if (isImage(file)) {
         if (nextImages >= MAX_IMAGES) {
-          setAttachError(`Можно прикрепить не больше ${MAX_IMAGES} изображений.`);
+          setAttachError(t("chat.attachMaxImages", { n: MAX_IMAGES }));
           continue;
         }
         if (file.size > MAX_IMAGE_BYTES) {
-          setAttachError(`${file.name}: изображение больше 8 МБ.`);
+          setAttachError(t("chat.imageTooLarge", { name: file.name }));
           continue;
         }
         try {
           next.push(await readImage(file));
           nextImages += 1;
         } catch (error) {
-          setAttachError(error instanceof Error ? error.message : "Ошибка чтения файла.");
+          setAttachError(error instanceof Error ? error.message : t("chat.readFileFailed"));
         }
         continue;
       }
       if (nextText >= MAX_TEXT) {
-        setAttachError(`Можно прикрепить не больше ${MAX_TEXT} текстовых файлов.`);
+        setAttachError(t("chat.attachMaxText", { n: MAX_TEXT }));
         continue;
       }
       if (file.size > MAX_TEXT_BYTES) {
-        setAttachError(`${file.name}: текст больше 256 КБ.`);
+        setAttachError(t("chat.textTooLarge", { name: file.name }));
         continue;
       }
       try {
         next.push(await readText(file));
         nextText += 1;
       } catch (error) {
-        setAttachError(error instanceof Error ? error.message : "Ошибка чтения файла.");
+        setAttachError(error instanceof Error ? error.message : t("chat.readFileFailed"));
       }
     }
     if (next.length > 0) {
@@ -208,7 +211,7 @@ export function Composer() {
     const text = draft.trim();
     if (!text && attachments.length === 0) return;
     if (visionBlocked) {
-      setAttachError("Выбранная модель не видит изображения. Уберите файл или выберите Vision-модель.");
+      setAttachError(t("chat.visionRequired"));
       return;
     }
     if (!activeTarget) {
@@ -243,7 +246,7 @@ export function Composer() {
                 )}
                 <button
                   type="button"
-                  aria-label={`Убрать ${attachment.name}`}
+                  aria-label={t("chat.removeAttachment", { name: attachment.name })}
                   onClick={() =>
                     setAttachments((current) =>
                       current.filter((item) => item.id !== attachment.id),
@@ -265,8 +268,7 @@ export function Composer() {
 
         {visionBlocked ? (
           <p className="px-3 pt-2 text-[10.5px] leading-snug text-[#FBBF24]">
-            Текущая модель не поддерживает Vision. Изображение можно оставить в
-            сообщении, но отправить его нельзя.
+            {t("chat.noVision")}
           </p>
         ) : null}
 
@@ -297,14 +299,14 @@ export function Composer() {
               submit();
             }
           }}
-          placeholder="Спросите Toku…"
-          aria-label="Сообщение"
+          placeholder={t("chat.placeholder")}
+          aria-label={t("chat.messageInput")}
           className="block max-h-[180px] w-full resize-none bg-transparent px-3 pb-1 pt-2.5 text-[13px] leading-relaxed text-ink placeholder:text-ink-3 focus:outline-none"
         />
 
         <div className="flex items-center justify-between gap-2 px-2 pb-2">
           <div className="flex min-w-0 items-center gap-0.5">
-            {TOOLS.map(({ id, label, icon: Icon }) => {
+            {TOOLS.map(({ id, labelKey, icon: Icon }) => {
               const active = tools[id];
               return (
                 <motion.button
@@ -324,7 +326,7 @@ export function Composer() {
                   )}
                 >
                   <Icon size={12} strokeWidth={1.8} />
-                  <span>{label}</span>
+                  <span>{t(labelKey)}</span>
                 </motion.button>
               );
             })}
@@ -337,8 +339,8 @@ export function Composer() {
                 <span className="max-w-[110px] truncate">{shortName(workspaceRoot)}</span>
                 <button
                   type="button"
-                  aria-label="Сбросить рабочую папку"
-                  title="Сбросить рабочую папку"
+                  aria-label={t("chat.resetWorkspace")}
+                  title={t("chat.resetWorkspace")}
                   disabled={Boolean(streaming) || workspaceBusy}
                   onClick={() => void chooseWorkspace(true)}
                   className="grid h-5 w-5 place-items-center rounded text-ink-3 hover:bg-surface-3 hover:text-ink disabled:opacity-50"
@@ -351,8 +353,8 @@ export function Composer() {
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
-              title="Прикрепить изображение или текст"
-              aria-label="Прикрепить файл"
+              title={t("chat.attachFileTitle")}
+              aria-label={t("chat.attachFile")}
               className="grid h-6 w-6 place-items-center rounded text-ink-3 transition-colors hover:bg-surface-3 hover:text-ink"
             >
               <ImagePlus size={13} strokeWidth={1.8} />
@@ -381,8 +383,8 @@ export function Composer() {
                 onClick={() => void abortChat()}
                 whileTap={{ scale: 0.96 }}
                 transition={snap}
-                aria-label="Остановить генерацию"
-                title="Остановить генерацию"
+                aria-label={t("chat.stopGenerating")}
+                title={t("chat.stopGenerating")}
                 className="grid h-6 w-6 place-items-center rounded border border-line bg-surface-3 text-ink transition-colors hover:border-line-strong"
               >
                 <Square size={9} fill="currentColor" />
@@ -393,8 +395,8 @@ export function Composer() {
                 onClick={submit}
                 whileTap={{ scale: 0.96 }}
                 transition={snap}
-                aria-label="Отправить"
-                title="Отправить"
+                aria-label={t("chat.send")}
+                title={t("chat.send")}
                 className="grid h-6 w-6 place-items-center rounded bg-accent text-white transition-colors hover:bg-accent-hover"
               >
                 <ArrowUp size={13} strokeWidth={2} />
@@ -426,7 +428,7 @@ export function Composer() {
             role="status"
             className="mt-2 text-[11px] text-ink-3"
           >
-            Выберите модель, чтобы отправить сообщение.
+            {t("chat.selectModelToSend")}
           </motion.p>
         ) : null}
       </AnimatePresence>

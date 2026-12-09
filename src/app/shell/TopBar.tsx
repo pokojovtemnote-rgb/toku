@@ -1,9 +1,11 @@
 import { Activity, PanelLeft } from "lucide-react";
 import { IconButton } from "@/components/IconButton";
+import { useT } from "@/i18n";
 import { useUi } from "@/store/ui";
 import { ModelSelector } from "./ModelSelector";
 
 export function TopBar() {
+  const t = useT();
   const view = useUi((s) => s.view);
   const sidebarOpen = useUi((s) => s.sidebarOpen);
   const toggleSidebar = useUi((s) => s.toggleSidebar);
@@ -18,7 +20,7 @@ export function TopBar() {
       <div className="flex min-w-0 items-center gap-1.5">
         {!sidebarOpen ? (
           <IconButton
-            label="Развернуть боковую панель"
+            label={t("shell.expandSidebar")}
             onClick={toggleSidebar}
             className="h-6 w-6"
           >
@@ -38,7 +40,7 @@ export function TopBar() {
 
       <div className="flex min-w-0 items-center justify-end">
         <IconButton
-          label="Телеметрия"
+          label={t("shell.telemetry")}
           active={telemetryOpen}
           onClick={toggleTelemetry}
           className="h-6 w-6"

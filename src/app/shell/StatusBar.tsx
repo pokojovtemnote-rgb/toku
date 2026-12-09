@@ -1,3 +1,5 @@
+import { useT } from "@/i18n";
+import { APP_VERSION } from "@/lib/appVersion";
 import { useUi } from "@/store/ui";
 import { cn } from "@/lib/cn";
 
@@ -16,6 +18,7 @@ function shortGpu(name: string): string {
 }
 
 export function StatusBar() {
+  const t = useT();
   const ctxLimit = useUi((s) => s.settings.ctxLimit);
   const hardware = useUi((s) => s.hardware);
   const engine = useUi((s) => s.engineStatus);
@@ -28,32 +31,32 @@ export function StatusBar() {
   const gpuLabel = gpu ? shortGpu(gpu.name) : "—";
   const vram =
     gpu?.memoryKind === "unified"
-      ? "unified"
+      ? t("shell.unified")
       : gpu?.totalBytes
-        ? `${(gpu.totalBytes / 1024 ** 3).toFixed(1)} ГБ`
+        ? `${(gpu.totalBytes / 1024 ** 3).toFixed(1)} ${t("common.gb")}`
         : "—";
 
   const engineText =
     engineProgress && engineProgress.phase !== "failed"
-      ? `Движок ${Math.round(engineProgress.percent)}%`
+      ? t("shell.engineProgress", { percent: Math.round(engineProgress.percent) })
       : engine.state === "ready"
-        ? `Движок :${engine.port ?? "—"}`
+        ? t("shell.enginePort", { port: engine.port ?? "—" })
         : engine.state === "installed"
-          ? "Движок установлен"
+          ? t("shell.engineInstalled")
           : engine.state === "starting"
-            ? "Запуск движка…"
+            ? t("shell.engineStarting")
             : engine.state === "stopping"
-              ? "Остановка…"
+              ? t("shell.stopping")
               : engine.state === "failed"
-                ? "Движок: ошибка"
-                : "Движок —";
+                ? t("shell.engineFailed")
+                : t("shell.engineIdle");
 
   return (
     <footer className="flex h-[26px] shrink-0 items-center justify-between border-t border-line bg-surface-1 px-3 text-[11px] text-ink-3">
       <div className="flex min-w-0 items-center gap-1.5">
-        <span>Контекст</span>
+        <span>{t("shell.context")}</span>
         <span className="font-mono text-[10.5px] text-ink-2">
-          {ctxLimit === null ? "Авто" : ctxLimit.toLocaleString("ru-RU")}
+          {ctxLimit === null ? t("common.auto") : ctxLimit.toLocaleString("ru-RU")}
         </span>
         <span className="mx-1 h-3 w-px bg-line" />
         <span
@@ -72,13 +75,21 @@ export function StatusBar() {
       </div>
 
       <div className="flex shrink-0 items-center gap-2 font-mono text-[10.5px]">
-        <span className="max-w-[190px] truncate">GPU {gpuLabel}</span>
+        <span className="max-w-[190px] truncate">
+          {t("common.gpu")} {gpuLabel}
+        </span>
         <span className="h-3 w-px bg-line" />
-        <span>VRAM {vram}</span>
+        <span>
+          {t("common.vram")} {vram}
+        </span>
         <span className="h-3 w-px bg-line" />
-        <span>{speed ? `${speed.toFixed(1)} tok/s` : "— tok/s"}</span>
+        <span>
+          {speed
+            ? `${speed.toFixed(1)} ${t("common.tokensPerSecond")}`
+            : `— ${t("common.tokensPerSecond")}`}
+        </span>
         <span className="mx-1 h-3 w-px bg-line" />
-        <span className="text-ink-3">v0.1.0</span>
+        <span className="text-ink-3">v{APP_VERSION}</span>
       </div>
     </footer>
   );

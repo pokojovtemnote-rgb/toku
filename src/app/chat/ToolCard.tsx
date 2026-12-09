@@ -2,30 +2,32 @@ import { useRef, useState } from "react";
 import { ChevronRight, FileDiff, Globe2, Plug, SquareTerminal } from "lucide-react";
 import { ipc, toAppError } from "@/ipc/client";
 import type { ToolStatus } from "@/ipc/contracts";
+import { useT } from "@/i18n";
+import type { ChatKey } from "@/i18n/chat";
 import { cn } from "@/lib/cn";
 import { useUi, type ToolStep } from "@/store/ui";
 
-const LABELS: Record<string, string> = {
-  fs_list: "Список файлов",
-  fs_read: "Чтение файла",
-  fs_search: "Поиск по файлам",
-  fs_propose_edit: "Правка файла",
-  fs_list_dir: "Список файлов",
-  fs_read_file: "Чтение файла",
-  fs_search_text: "Поиск по файлам",
-  terminal_run: "Терминал",
-  web_search: "Поиск в интернете",
-  web_fetch: "Чтение страницы",
+const LABELS: Record<string, ChatKey> = {
+  fs_list: "chat.tool.fsList",
+  fs_read: "chat.tool.fsRead",
+  fs_search: "chat.tool.fsSearch",
+  fs_propose_edit: "chat.tool.fsProposeEdit",
+  fs_list_dir: "chat.tool.fsListDir",
+  fs_read_file: "chat.tool.fsReadFile",
+  fs_search_text: "chat.tool.fsSearchText",
+  terminal_run: "chat.tool.terminalRun",
+  web_search: "chat.tool.webSearch",
+  web_fetch: "chat.tool.webFetch",
 };
 
-const STATUS: Record<ToolStatus, string> = {
-  running: "Выполняется",
-  waiting: "Ждёт решения",
-  success: "Готово",
-  error: "Ошибка",
-  rejected: "Отклонено",
-  cancelled: "Отменено",
-  rolledBack: "Откачено",
+const STATUS: Record<ToolStatus, ChatKey> = {
+  running: "chat.status.running",
+  waiting: "chat.status.waiting",
+  success: "chat.status.success",
+  error: "chat.status.error",
+  rejected: "chat.status.rejected",
+  cancelled: "chat.status.cancelled",
+  rolledBack: "chat.status.rolledBack",
 };
 
 const ACTION = "min-h-7 rounded border border-line px-2.5 text-[11px] font-medium focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-45";
@@ -43,6 +45,7 @@ function text(value: unknown): string {
 }
 
 function Sources({ result }: { result: unknown }) {
+  const t = useT();
   const entries = Array.isArray(result) ? result : object(result)?.results ?? object(result)?.sources;
   if (!Array.isArray(entries)) return null;
   const sources = entries.flatMap((entry) => {
@@ -58,7 +61,7 @@ function Sources({ result }: { result: unknown }) {
   });
   if (!sources.length) return null;
   return (
-    <ul className="flex flex-wrap gap-1.5" aria-label="Источники поиска">
+    <ul className="flex flex-wrap gap-1.5" aria-label={t("chat.searchSources")}>
       {sources.map(({ url, title }, index) => (
         <li key={`${url.href}-${index}`} className="min-w-0 max-w-full">
           <a
@@ -79,8 +82,9 @@ function Sources({ result }: { result: unknown }) {
 }
 
 function Diff({ diff }: { diff: string }) {
+  const t = useT();
   return (
-    <pre className={cn(CODE, "whitespace-pre px-0")} aria-label="Изменения файла" data-edit-diff>
+    <pre className={cn(CODE, "whitespace-pre px-0")} aria-label={t("chat.fileDiff")} data-edit-diff>
       {diff.split("\n").map((line, index) => (
         <span
           key={index}
@@ -99,6 +103,7 @@ function Diff({ diff }: { diff: string }) {
 }
 
 function TerminalOutput({ result }: { result: unknown }) {
+  const t = useT();
   const output = object(result);
   if (!output || !("stdout" in output || "stderr" in output)) return <pre className={CODE}>{text(result)}</pre>;
   return (
@@ -109,12 +114,15 @@ function TerminalOutput({ result }: { result: unknown }) {
           <pre className={CODE}>{text(output[pipe]) || "—"}</pre>
         </div>
       ))}
-      <p className="text-[11px] text-ink-3">Код возврата: {text(output.exitCode ?? output.code) || "—"}</p>
+      <p className="text-[11px] text-ink-3">
+        {t("chat.exitCode", { code: text(output.exitCode ?? output.code) || "—" })}
+      </p>
     </div>
   );
 }
 
 export function ToolCard({ step }: { step: ToolStep }) {
+  const t = useT();
   const { approval } = step;
   const terminal = approval?.kind === "terminal" ? approval : null;
   const edit = approval?.kind === "edit" ? approval : null;
@@ -132,6 +140,7 @@ export function ToolCard({ step }: { step: ToolStep }) {
     : step.name.startsWith("terminal_") ? SquareTerminal
     : step.name.startsWith("fs_") ? FileDiff : Plug;
   const hasResult = step.result != null;
+  const labelKey = LABELS[step.name];
 
   const act = async (action: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -161,11 +170,15 @@ export function ToolCard({ step }: { step: ToolStep }) {
     >
       <header className="flex flex-wrap items-center gap-2 px-2.5 py-2 text-[11px]">
         <Icon size={14} className={dangerous ? "text-red-300" : "text-accent-hover"} aria-hidden />
-        <span className="min-w-0 break-all font-medium text-ink">{LABELS[step.name] ?? step.name}</span>
+        <span className="min-w-0 break-all font-medium text-ink">{labelKey ? t(labelKey) : step.name}</span>
         <span className={cn("ml-auto text-ink-3", step.status === "error" && "text-red-300")} role="status">
-          {sent && step.status === "waiting" ? "Решение принято" : STATUS[step.status]}
+          {sent && step.status === "waiting" ? t("chat.decisionMade") : t(STATUS[step.status])}
         </span>
-        {step.durationMs !== undefined ? <span className="font-mono text-ink-3">{step.durationMs} мс</span> : null}
+        {step.durationMs !== undefined ? (
+          <span className="font-mono text-ink-3">
+            {step.durationMs} {t("common.millisecondsShort")}
+          </span>
+        ) : null}
       </header>
       <div className="space-y-2 px-2.5 pb-2.5">
         {terminal ? (
@@ -173,7 +186,7 @@ export function ToolCard({ step }: { step: ToolStep }) {
             <div className="break-all font-mono text-[11px] text-ink-3">{terminal.cwd}</div>
             {pending ? (
               <textarea
-                aria-label="Команда терминала"
+                aria-label={t("chat.terminalCommand")}
                 spellCheck={false}
                 value={command}
                 disabled={busy}
@@ -183,8 +196,8 @@ export function ToolCard({ step }: { step: ToolStep }) {
               />
             ) : <pre className={CODE}>{command}</pre>}
             <p className={cn("text-[11px] text-ink-3", dangerous && "text-red-300")}>
-              {dangerous ? "Проверьте команду перед запуском. " : ""}
-              Процесс запускается в ОС без песочницы, с вашими правами.
+              {dangerous ? <>{t("chat.terminalWarningDanger")} </> : null}
+              {t("chat.terminalWarning")}
             </p>
           </div>
         ) : null}
@@ -202,7 +215,7 @@ export function ToolCard({ step }: { step: ToolStep }) {
         {step.arguments != null && !terminal && !edit ? (
           <details className="group">
             <summary className="flex cursor-pointer items-center gap-1 text-[11px] text-ink-3">
-              <ChevronRight size={12} className="group-open:rotate-90" /> Аргументы
+              <ChevronRight size={12} className="group-open:rotate-90" /> {t("chat.arguments")}
             </summary>
             <pre className={cn(CODE, "mt-1")}>{text(step.arguments)}</pre>
           </details>
@@ -212,10 +225,10 @@ export function ToolCard({ step }: { step: ToolStep }) {
             <button type="button" className={cn(ACTION, dangerous ? "border-red-500/50 text-red-300" : "border-accent/40 bg-accent/15 text-ink")}
               disabled={busy || (terminal !== null && !command.trim())}
               onClick={(event) => { if (event.isTrusted) void respond(true); }}>
-              {edit ? "Применить" : terminal ? "Запустить один раз" : "Разрешить один раз"}
+              {edit ? t("common.apply") : terminal ? t("chat.runOnce") : t("chat.allowOnce")}
             </button>
             <button type="button" className={cn(ACTION, "text-ink-2")} disabled={busy} onClick={() => void respond(false)}>
-              Отклонить
+              {t("chat.reject")}
             </button>
           </div>
         ) : null}
@@ -227,14 +240,14 @@ export function ToolCard({ step }: { step: ToolStep }) {
               markEditRolledBack(step.streamId, step.callId);
             });
           }}>
-            Откатить
+            {t("chat.rollback")}
           </button>
         ) : null}
         {step.name === "web_search" ? <Sources result={step.result} /> : null}
         {hasResult ? (
           <details>
             <summary className="cursor-pointer text-[11px] text-ink-3">
-              {terminal ? "Вывод команды" : "Результат"}
+              {terminal ? t("chat.commandOutput") : t("chat.result")}
             </summary>
             <div className="mt-1.5">
               {terminal ? <TerminalOutput result={step.result} /> : <pre className={CODE}>{text(step.result)}</pre>}

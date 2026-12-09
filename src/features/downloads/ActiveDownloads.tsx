@@ -1,10 +1,12 @@
 import { Download, Pause, Play, X } from "lucide-react";
 import { CompanionSlot } from "@/components/CompanionSlot";
 import { ipc, toAppError } from "@/ipc/client";
+import { useT } from "@/i18n";
 import { useUi } from "@/store/ui";
 import { formatBytes, repoName } from "@/app/models/format";
 
 export function ActiveDownloads() {
+  const t = useT();
   const download = useUi((state) => state.modelDownload);
   const paused = useUi((state) => state.downloadPaused);
   const request = useUi((state) => state.downloadRequest);
@@ -70,10 +72,12 @@ export function ActiveDownloads() {
       </span>
       <div className="ml-auto flex shrink-0 items-center gap-2">
         <span className="font-mono text-[10px] tabular-nums text-ink-2">
-          {paused ? "Пауза" : `${percent.toFixed(0)}%`}
+          {paused ? t("downloads.paused") : `${percent.toFixed(0)}%`}
         </span>
         <span className="hidden font-mono text-[10px] tabular-nums text-ink-3 md:block">
-          {paused ? "" : `${formatBytes(download.bytesPerSec)}/с`}
+          {paused
+            ? ""
+            : `${formatBytes(download.bytesPerSec)}${t("common.perSecond")}`}
         </span>
         <div className="h-[3px] w-24 overflow-hidden bg-surface-3">
           <div
@@ -83,7 +87,7 @@ export function ActiveDownloads() {
         </div>
         <button
           type="button"
-          aria-label={paused ? "Продолжить загрузку" : "Пауза"}
+          aria-label={paused ? t("downloads.resume") : t("downloads.pause")}
           onClick={paused ? resume : pause}
           disabled={paused && !request}
           className="flex h-5 w-5 items-center justify-center rounded border border-line text-ink-3 transition-colors hover:bg-surface-3 hover:text-ink disabled:opacity-40"
@@ -92,7 +96,7 @@ export function ActiveDownloads() {
         </button>
         <button
           type="button"
-          aria-label="Отменить загрузку"
+          aria-label={t("downloads.cancel")}
           onClick={cancel}
           className="flex h-5 w-5 items-center justify-center rounded border border-line text-ink-3 transition-colors hover:bg-surface-3 hover:text-ink"
         >

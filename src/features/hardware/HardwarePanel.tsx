@@ -1,26 +1,28 @@
 import type { HardwareReport, MemoryKind, ProbeState } from "@/ipc/contracts";
+import { useT, tr } from "@/i18n";
+import type { ShellKey } from "@/i18n/shell";
 
-const MEMORY_KIND: Record<MemoryKind, string> = {
-  dedicated: "выделенная",
-  unified: "объединённая",
-  shared: "общая",
+const MEMORY_KIND: Record<MemoryKind, ShellKey> = {
+  dedicated: "hardware.memory.dedicated",
+  unified: "hardware.memory.unified",
+  shared: "hardware.memory.shared",
 };
 
-const PROBE_STATE: Record<ProbeState, string> = {
-  verified: "подтверждено",
-  partial: "частично",
-  unknown: "нет данных",
+const PROBE_STATE: Record<ProbeState, ShellKey> = {
+  verified: "hardware.probe.verified",
+  partial: "hardware.probe.partial",
+  unknown: "hardware.probe.unknown",
 };
 
-const CONFIDENCE: Record<HardwareReport["confidence"], string> = {
-  high: "высокая",
-  medium: "средняя",
-  low: "низкая",
+const CONFIDENCE: Record<HardwareReport["confidence"], ShellKey> = {
+  high: "hardware.confidence.high",
+  medium: "hardware.confidence.medium",
+  low: "hardware.confidence.low",
 };
 
 function formatBytes(bytes: number | null): string {
   if (bytes === null) return "—";
-  return `${(bytes / 1024 ** 3).toFixed(1)} ГБ`;
+  return `${(bytes / 1024 ** 3).toFixed(1)} ${tr("common.gb")}`;
 }
 
 function Flags({ flags }: { flags: string[] }) {
@@ -62,10 +64,12 @@ function Block({
 }
 
 export function HardwarePanel({ report }: { report: HardwareReport | null }) {
+  const t = useT();
+
   if (!report) {
     return (
       <div className="border-b border-line py-3 text-[11.5px] text-ink-3">
-        Определение железа работает в приложении Toku.
+        {t("hardware.desktopOnly")}
       </div>
     );
   }
@@ -73,26 +77,29 @@ export function HardwarePanel({ report }: { report: HardwareReport | null }) {
   return (
     <div data-hardware-panel>
       <Block
-        title="Процессор"
-        meta={`${report.cpuPhysicalCores} ядер · ${report.cpuLogicalCores} потоков`}
+        title={t("hardware.processor")}
+        meta={t("hardware.cpuMeta", {
+          cores: report.cpuPhysicalCores,
+          threads: report.cpuLogicalCores,
+        })}
       >
         <div className="mt-1 text-[11.5px] text-ink-3">{report.cpuName}</div>
         <Flags flags={report.cpuFlags} />
       </Block>
 
       <Block
-        title="Память"
-        meta={`${formatBytes(report.ramTotalBytes)} всего`}
+        title={t("hardware.memory")}
+        meta={t("hardware.total", { size: formatBytes(report.ramTotalBytes) })}
       >
         <div className="mt-1 text-[11.5px] text-ink-3">
-          {formatBytes(report.ramAvailableBytes)} свободно
+          {t("hardware.free", { size: formatBytes(report.ramAvailableBytes) })}
         </div>
       </Block>
 
       {report.gpus.length === 0 ? (
-        <Block title="Графика" meta="CPU">
+        <Block title={t("hardware.graphics")} meta={t("common.cpu")}>
           <div className="mt-1 text-[11.5px] text-ink-3">
-            Дискретная видеокарта не найдена. Модели пойдут через процессор.
+            {t("hardware.noGpu")}
           </div>
         </Block>
       ) : (
@@ -104,17 +111,17 @@ export function HardwarePanel({ report }: { report: HardwareReport | null }) {
               gpu.discrete
                 ? formatBytes(gpu.totalBytes)
                 : gpu.memoryKind === "unified"
-                  ? "объединённая"
-                  : "интегрированная"
+                  ? t("hardware.memory.unified")
+                  : t("hardware.integrated")
             }
           >
             <div className="mt-1 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
               <span className="text-[11.5px] text-ink-3">
-                {MEMORY_KIND[gpu.memoryKind]}
+                {t(MEMORY_KIND[gpu.memoryKind])}
                 {gpu.memoryKind === "dedicated" && gpu.freeBytes !== null
-                  ? ` · ${formatBytes(gpu.freeBytes)} свободно`
+                  ? ` · ${t("hardware.free", { size: formatBytes(gpu.freeBytes) })}`
                   : ""}
-                {` · ${PROBE_STATE[gpu.probeState]}`}
+                {` · ${t(PROBE_STATE[gpu.probeState])}`}
               </span>
               <div className="flex flex-wrap gap-1">
                 {gpu.backends.map((backend) => (
@@ -129,7 +136,7 @@ export function HardwarePanel({ report }: { report: HardwareReport | null }) {
             </div>
             {gpu.driverVersion ? (
               <div className="mt-1 font-mono text-[10px] text-ink-3">
-                драйвер {gpu.driverVersion}
+                {t("hardware.driver", { version: gpu.driverVersion })}
               </div>
             ) : null}
           </Block>
@@ -137,9 +144,9 @@ export function HardwarePanel({ report }: { report: HardwareReport | null }) {
       )}
 
       <div className="flex items-center justify-between gap-6 py-3 text-[11px] text-ink-3">
-        <span>Определено через системные драйверы</span>
+        <span>{t("hardware.detectedViaDrivers")}</span>
         <span className="font-mono">
-          {report.os} · {report.arch} · {CONFIDENCE[report.confidence]}
+          {report.os} · {report.arch} · {t(CONFIDENCE[report.confidence])}
         </span>
       </div>
     </div>

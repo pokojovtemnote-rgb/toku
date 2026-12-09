@@ -134,6 +134,7 @@ export interface Settings {
   lastModelId: string | null;
   onboardingCompleted: boolean;
   uiScale: UiScale;
+  language: "en" | "ru" | null;
 }
 
 export interface AppErrorPayload {
@@ -151,6 +152,7 @@ export const DEFAULT_SETTINGS: Settings = {
   lastModelId: null,
   onboardingCompleted: false,
   uiScale: "normal",
+  language: null,
 };
 
 export type FitStatus =

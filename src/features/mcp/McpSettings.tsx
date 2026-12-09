@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Plus, RefreshCw, Server, Trash2 } from "lucide-react";
 import { ipc, toAppError } from "@/ipc/client";
 import type { McpSaveRequest, McpServer } from "@/ipc/contracts";
+import { useI18n, useT } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { spring } from "@/lib/motion";
 
@@ -67,17 +68,25 @@ function requestFor(form: Form): McpSaveRequest {
   };
 }
 
-function toolsLabel(count: number): string {
+function toolsKey(
+  count: number,
+  locale: string,
+): "mcp.tools.one" | "mcp.tools.few" | "mcp.tools.many" {
   const mod10 = count % 10;
   const mod100 = count % 100;
-  if (mod10 === 1 && mod100 !== 11) return `${count} инструмент`;
-  if (mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14)) {
-    return `${count} инструмента`;
+  if (locale === "ru") {
+    if (mod10 === 1 && mod100 !== 11) return "mcp.tools.one";
+    if (mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14)) {
+      return "mcp.tools.few";
+    }
+    return "mcp.tools.many";
   }
-  return `${count} инструментов`;
+  return count === 1 ? "mcp.tools.one" : "mcp.tools.many";
 }
 
 function StatusDot({ server }: { server: McpServer }) {
+  const t = useT();
+  const { locale } = useI18n();
   return (
     <span className="flex shrink-0 items-center gap-1.5 text-[10.5px] text-ink-3">
       <span
@@ -91,10 +100,10 @@ function StatusDot({ server }: { server: McpServer }) {
         )}
       />
       {server.status === "connected"
-        ? toolsLabel(server.tools.length)
+        ? t(toolsKey(server.tools.length, locale), { n: server.tools.length })
         : server.status === "error"
-          ? "Ошибка"
-          : "Выключен"}
+          ? t("mcp.status.error")
+          : t("mcp.status.disabled")}
     </span>
   );
 }
@@ -111,6 +120,7 @@ function McpDialog({
   const [form, setForm] = useState<Form>(() => formFor(server));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const t = useT();
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -125,15 +135,15 @@ function McpDialog({
 
   const save = async () => {
     if (!form.name.trim()) {
-      setError("Введите название сервера.");
+      setError(t("mcp.error.name"));
       return;
     }
     if (form.transport === "stdio" && !form.command.trim()) {
-      setError("Введите команду запуска MCP-сервера.");
+      setError(t("mcp.error.command"));
       return;
     }
     if (form.transport === "http" && !form.url.trim()) {
-      setError("Введите URL MCP-сервера.");
+      setError(t("mcp.error.url"));
       return;
     }
     setSaving(true);
@@ -160,7 +170,7 @@ function McpDialog({
     >
       <motion.div
         role="dialog"
-        aria-label="MCP-сервер"
+        aria-label={t("mcp.dialog.aria")}
         data-mcp-dialog
         initial={{ opacity: 0, y: 10, scale: 0.985 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -170,27 +180,28 @@ function McpDialog({
       >
         <div className="border-b border-line px-4 py-3">
           <div className="text-[13px] font-medium text-ink">
-            {server ? "Настроить MCP-сервер" : "Подключить MCP-сервер"}
+            {server ? t("mcp.dialog.editTitle") : t("mcp.dialog.addTitle")}
           </div>
           <p className="mt-1 text-[11px] leading-relaxed text-ink-3">
-            Toku запускает только выбранные инструменты и спрашивает разрешение
-            перед каждым вызовом.
+            {t("mcp.dialog.desc")}
           </p>
         </div>
 
         <div className="space-y-3 px-4 py-4">
           <label className="block">
-            <span className="text-[11px] text-ink-2">Название</span>
+            <span className="text-[11px] text-ink-2">{t("common.name")}</span>
             <input
               value={form.name}
-              aria-label="Название MCP-сервера"
+              aria-label={t("mcp.dialog.nameAria")}
               onChange={(event) => setForm({ ...form, name: event.target.value })}
               className="mt-1 h-7 w-full rounded border border-line bg-surface-2 px-2 text-[12px] text-ink focus:border-line-strong focus:outline-none focus-visible:ring-1 focus-visible:ring-accent/35"
             />
           </label>
 
           <div className="flex items-center gap-2">
-            <span className="text-[11px] text-ink-2">Транспорт</span>
+            <span className="text-[11px] text-ink-2">
+              {t("mcp.dialog.transport")}
+            </span>
             <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface-1 p-0.5">
               {(["stdio", "http"] as const).map((transport) => (
                 <button
@@ -214,10 +225,12 @@ function McpDialog({
           {form.transport === "stdio" ? (
             <>
               <label className="block">
-                <span className="text-[11px] text-ink-2">Команда</span>
+                <span className="text-[11px] text-ink-2">
+                  {t("mcp.dialog.command")}
+                </span>
                 <input
                   value={form.command}
-                  aria-label="Команда MCP"
+                  aria-label={t("mcp.dialog.commandAria")}
                   spellCheck={false}
                   onChange={(event) => setForm({ ...form, command: event.target.value })}
                   placeholder="npx"
@@ -226,11 +239,12 @@ function McpDialog({
               </label>
               <label className="block">
                 <span className="text-[11px] text-ink-2">
-                  Аргументы <span className="text-ink-3">— по одному в строке</span>
+                  {t("mcp.dialog.args")}{" "}
+                  <span className="text-ink-3">{t("mcp.dialog.argsHint")}</span>
                 </span>
                 <textarea
                   value={form.args}
-                  aria-label="Аргументы MCP"
+                  aria-label={t("mcp.dialog.argsAria")}
                   spellCheck={false}
                   rows={3}
                   onChange={(event) => setForm({ ...form, args: event.target.value })}
@@ -254,15 +268,20 @@ function McpDialog({
               </label>
               <label className="block">
                 <span className="text-[11px] text-ink-2">
-                  Bearer-токен <span className="text-ink-3">— необязательно</span>
+                  {t("mcp.dialog.bearer")}{" "}
+                  <span className="text-ink-3">{t("mcp.dialog.bearerHint")}</span>
                 </span>
                 <input
                   type="password"
                   value={form.token}
                   autoComplete="off"
-                  aria-label="Токен MCP"
+                  aria-label={t("mcp.dialog.tokenAria")}
                   onChange={(event) => setForm({ ...form, token: event.target.value })}
-                  placeholder={server ? "Оставьте пустым, чтобы сохранить" : "Токен доступа"}
+                  placeholder={
+                    server
+                      ? t("mcp.dialog.tokenKeep")
+                      : t("mcp.dialog.tokenPlaceholder")
+                  }
                   className="mt-1 h-7 w-full rounded border border-line bg-surface-2 px-2 font-mono text-[11px] text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none focus-visible:ring-1 focus-visible:ring-accent/35"
                 />
               </label>
@@ -272,9 +291,14 @@ function McpDialog({
           {server && server.tools.length > 0 ? (
             <div>
               <div className="mb-1.5 flex items-center justify-between">
-                <span className="text-[11px] text-ink-2">Разрешённые инструменты</span>
+                <span className="text-[11px] text-ink-2">
+                  {t("mcp.dialog.allowedTools")}
+                </span>
                 <span className="text-[10px] text-ink-3">
-                  {form.allowedTools.length} из {server.tools.length}
+                  {t("mcp.dialog.selectedOf", {
+                    n: form.allowedTools.length,
+                    m: server.tools.length,
+                  })}
                 </span>
               </div>
               <div className="max-h-40 overflow-y-auto rounded border border-line">
@@ -288,7 +312,9 @@ function McpDialog({
                       <input
                         type="checkbox"
                         checked={checked}
-                        aria-label={`Разрешить ${tool.name}`}
+                        aria-label={t("mcp.dialog.allowTool", {
+                          name: tool.name,
+                        })}
                         onChange={() =>
                           setForm({
                             ...form,
@@ -314,14 +340,12 @@ function McpDialog({
                 })}
               </div>
               <p className="mt-1 text-[10px] leading-snug text-ink-3">
-                Инструменты без галочки не видны модели. Каждый вызов всё равно
-                требует отдельного подтверждения.
+                {t("mcp.dialog.toolsHint")}
               </p>
             </div>
           ) : server ? (
             <p className="rounded border border-line bg-surface-2 px-2.5 py-2 text-[10.5px] leading-relaxed text-ink-3">
-              Список инструментов появится после успешного подключения. Сохраните
-              сервер и нажмите «Обновить» в списке.
+              {t("mcp.dialog.toolsPending")}
             </p>
           ) : null}
 
@@ -329,11 +353,11 @@ function McpDialog({
             <input
               type="checkbox"
               checked={form.enabled}
-              aria-label="Включить MCP-сервер"
+              aria-label={t("mcp.edit.enabledAria")}
               onChange={(event) => setForm({ ...form, enabled: event.target.checked })}
               className="h-3 w-3 accent-[var(--accent)]"
             />
-            Подключён
+            {t("mcp.edit.enabled")}
           </label>
 
           {error ? <p className="text-[11px] text-[#F87171]">{error}</p> : null}
@@ -345,7 +369,7 @@ function McpDialog({
             onClick={onClose}
             className="h-7 rounded px-2.5 text-[11px] text-ink-3 hover:text-ink"
           >
-            Отмена
+            {t("common.cancel")}
           </button>
           <button
             type="button"
@@ -353,7 +377,7 @@ function McpDialog({
             disabled={saving}
             className="h-7 rounded bg-accent px-3 text-[11px] text-white transition-colors hover:bg-accent-hover disabled:opacity-60"
           >
-            {saving ? "Сохраняю…" : "Сохранить"}
+            {saving ? t("common.saving") : t("common.save")}
           </button>
         </div>
       </motion.div>
@@ -366,6 +390,7 @@ export function McpSettings() {
   const [editing, setEditing] = useState<McpServer | null | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const t = useT();
 
   const refresh = async () => {
     setLoading(true);
@@ -384,7 +409,7 @@ export function McpSettings() {
   }, []);
 
   const remove = async (server: McpServer) => {
-    if (!window.confirm(`Отключить MCP-сервер «${server.name}»?`)) return;
+    if (!window.confirm(t("mcp.confirmRemove", { name: server.name }))) return;
     try {
       await ipc.mcpDelete(server.id);
       await refresh();
@@ -397,10 +422,9 @@ export function McpSettings() {
     <div data-mcp-settings>
       <div className="flex items-center justify-between gap-4 border-b border-line py-3">
         <div className="min-w-0">
-          <div className="text-[12.5px] text-ink">MCP-серверы</div>
+          <div className="text-[12.5px] text-ink">{t("mcp.servers.title")}</div>
           <div className="mt-0.5 text-[11.5px] leading-relaxed text-ink-3">
-            Локальные stdio и удалённые Streamable HTTP/SSE серверы. Только
-            отмеченные инструменты попадают в модель.
+            {t("mcp.servers.desc")}
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -408,11 +432,11 @@ export function McpSettings() {
             type="button"
             onClick={() => void refresh()}
             disabled={loading}
-            aria-label="Обновить MCP-серверы"
+            aria-label={t("mcp.servers.refreshAria")}
             className="flex h-7 items-center gap-1.5 rounded border border-line px-2 text-[11px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink disabled:opacity-60"
           >
             <RefreshCw size={11} className={cn(loading && "animate-spin")} />
-            Обновить
+            {t("common.refresh")}
           </button>
           <button
             type="button"
@@ -420,7 +444,7 @@ export function McpSettings() {
             className="flex h-7 items-center gap-1.5 rounded bg-accent px-2.5 text-[11px] text-white transition-colors hover:bg-accent-hover"
           >
             <Plus size={12} />
-            Добавить
+            {t("mcp.servers.add")}
           </button>
         </div>
       </div>
@@ -451,7 +475,7 @@ export function McpSettings() {
               <StatusDot server={server} />
               <button
                 type="button"
-                aria-label={`Удалить ${server.name}`}
+                aria-label={t("mcp.servers.removeAria", { name: server.name })}
                 onClick={() => void remove(server)}
                 className="flex h-6 w-6 items-center justify-center rounded text-ink-3 transition-colors hover:bg-surface-3 hover:text-[#F87171]"
               >
@@ -462,16 +486,16 @@ export function McpSettings() {
         </div>
       ) : (
         <p className="mt-3 rounded-md border border-dashed border-line px-3 py-4 text-center text-[11px] text-ink-3">
-          {loading ? "Проверяю подключения…" : "MCP-серверы пока не подключены."}
+          {loading
+            ? t("mcp.servers.loading")
+            : t("mcp.servers.empty")}
         </p>
       )}
 
       {error ? <p className="mt-2 text-[11px] text-[#F87171]">{error}</p> : null}
 
       <p className="mt-2 text-[10.5px] leading-relaxed text-ink-3">
-        Команда stdio-сервера запускается без окна консоли и в отдельном
-        Job Object: при остановке Toku дочерние процессы завершаются. Токены
-        хранятся в системном хранилище ОС, не в SQLite.
+        {t("mcp.servers.footer")}
       </p>
 
       <AnimatePresence>

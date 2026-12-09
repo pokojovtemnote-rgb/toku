@@ -10,6 +10,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { ipc } from "@/ipc/client";
+import { useT } from "@/i18n";
 import { useUi } from "@/store/ui";
 import { cn } from "@/lib/cn";
 
@@ -23,6 +24,7 @@ type Item = {
 };
 
 export function CommandPalette() {
+  const t = useT();
   const open = useUi((s) => s.commandOpen);
   const setOpen = useUi((s) => s.setCommandOpen);
   const chats = useUi((s) => s.chats);
@@ -56,30 +58,30 @@ export function CommandPalette() {
     const actions: Item[] = [
       {
         id: "action-new-chat",
-        group: "Действия",
-        label: "Новый чат",
+        group: t("shell.group.actions"),
+        label: t("shell.newChat"),
         hint: "Ctrl+N",
         icon: <MessageSquare size={14} />,
         run: newChat,
       },
       {
         id: "action-models",
-        group: "Действия",
-        label: "Каталог Hugging Face",
+        group: t("shell.group.actions"),
+        label: t("shell.catalog"),
         icon: <Sparkles size={14} />,
         run: () => setView("models"),
       },
       {
         id: "action-settings",
-        group: "Действия",
-        label: "Настройки",
+        group: t("shell.group.actions"),
+        label: t("shell.nav.settings"),
         icon: <Settings2 size={14} />,
         run: () => setView("settings"),
       },
       {
         id: "action-workspace",
-        group: "Действия",
-        label: "Выбрать рабочую папку",
+        group: t("shell.group.actions"),
+        label: t("shell.chooseWorkspace"),
         icon: <FolderOpen size={14} />,
         run: () => void chooseWorkspace(),
       },
@@ -87,16 +89,16 @@ export function CommandPalette() {
 
     const chatItems: Item[] = chats.slice(0, 8).map((chat) => ({
       id: `chat-${chat.id}`,
-      group: "Чаты",
+      group: t("shell.group.chats"),
       label: chat.title,
-      hint: `${chat.messageCount} сообщ.`,
+      hint: t("shell.messageCount", { n: chat.messageCount }),
       icon: <MessageSquare size={14} />,
       run: () => void openChat(chat.id),
     }));
 
     const localItems: Item[] = models.map((model) => ({
       id: `model-${model.id}`,
-      group: "Локальные модели",
+      group: t("shell.localModels"),
       label: model.name,
       hint: model.quantization ?? undefined,
       icon: <Bot size={14} />,
@@ -106,7 +108,7 @@ export function CommandPalette() {
     const providerItems: Item[] = providers.flatMap((provider) =>
       provider.enabledModels.map((modelId) => ({
         id: `provider-${provider.id}-${modelId}`,
-        group: "API",
+        group: t("shell.group.api"),
         label: modelId,
         hint: provider.name,
         icon: <Bot size={14} />,
@@ -134,6 +136,7 @@ export function CommandPalette() {
     setSelectedModel,
     setView,
     chooseWorkspace,
+    t,
   ]);
 
   const filtered = useMemo(() => {
@@ -170,7 +173,7 @@ export function CommandPalette() {
         >
           <motion.div
             role="dialog"
-            aria-label="Командная палитра"
+            aria-label={t("shell.commandPalette")}
             data-command-palette
             initial={{ opacity: 0, y: -8, scale: 0.99 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -183,8 +186,8 @@ export function CommandPalette() {
               <input
                 ref={inputRef}
                 value={query}
-                aria-label="Поиск команд"
-                placeholder="Найти чат, модель или действие…"
+                aria-label={t("shell.searchCommands")}
+                placeholder={t("shell.palettePlaceholder")}
                 spellCheck={false}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => {
@@ -256,7 +259,7 @@ export function CommandPalette() {
                 })
               ) : (
                 <p className="px-3 py-6 text-center text-[11px] text-ink-3">
-                  Ничего не найдено.
+                  {t("shell.noResults")}
                 </p>
               )}
             </div>
