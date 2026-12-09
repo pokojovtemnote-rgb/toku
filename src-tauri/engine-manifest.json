@@ -1,0 +1,317 @@
+{
+  "tag": "b13077",
+  "version": "1.1.1-dev",
+  "releaseUrl": "https://github.com/ggml-org/llama.cpp/releases/tag/b13077",
+  "publishedAt": "2026-12-08T15:26:17Z",
+  "executable": "llama-server",
+  "engines": [
+    {
+      "id": "win-x64-cuda-13.5",
+      "platform": "windows",
+      "arch": "x86_64",
+      "backend": "cuda",
+      "minDriver": "580.65",
+      "priority": 10,
+      "assets": [
+        {
+          "name": "llama-b13077-bin-win-cuda-13.5-x64.zip",
+          "kind": "engine",
+          "size": 235293162,
+          "sha256": "553194b3c8a9206aa686b2afe26b7f1ee8fe77194cd5ab6fb71888bcd37c4e09"
+        },
+        {
+          "name": "cudart-llama-bin-win-cuda-13.5-x64.zip",
+          "kind": "runtime",
+          "size": 426314199,
+          "sha256": "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba"
+        }
+      ],
+      "executable": "llama-server.exe"
+    },
+    {
+      "id": "win-x64-cuda-12.4",
+      "platform": "windows",
+      "arch": "x86_64",
+      "backend": "cuda",
+      "minDriver": "551.61",
+      "priority": 15,
+      "assets": [
+        {
+          "name": "llama-b13077-bin-win-cuda-12.4-x64.zip",
+          "kind": "engine",
+          "size": 376888367,
+          "sha256": "cf3d879314bff2e8155b2f5544d9cfccb683b2b79b704bda936d2966a25677d6"
+        },
+        {
+          "name": "cudart-llama-bin-win-cuda-12.4-x64.zip",
+          "kind": "runtime",
+          "size": 391443627,
+          "sha256": "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
+        }
+      ],
+      "executable": "llama-server.exe"
+    },
+    {
+      "id": "win-x64-vulkan",
+      "platform": "windows",
+      "arch": "x86_64",
+      "backend": "vulkan",
+      "minDriver": null,
+      "priority": 30,
+      "assets": [
+        {
+          "name": "llama-b13077-bin-win-vulkan-x64.zip",
+          "kind": "engine",
+          "size": 38722530,
+          "sha256": "fa068c7ffe6c52a3f4b1ecc91e169078f4790a0b171666e8f9990bd6078386ee"
+        }
+      ],
+      "executable": "llama-server.exe"
+    },
+    {
+      "id": "win-x64-cpu",
+      "platform": "windows",
+      "arch": "x86_64",
+      "backend": "cpu",
+      "minDriver": null,
+      "priority": 90,
+      "assets": [
+        {
+          "name": "llama-b13077-bin-win-cpu-x64.zip",
+          "kind": "engine",
+          "size": 25640500,
+          "sha256": "19dacdc381efc6791e5100e12ffa7708591a4c2ef22fac3149d135e0e036df26"
+        }
+      ],
+      "executable": "llama-server.exe"
+    },
+    {
+      "id": "win-arm64-cuda-13.5",
+      "platform": "windows",
+      "arch": "aarch64",
+      "backend": "cuda",
+      "minDriver": "580.65",
+      "priority": 10,
+      "assets": [
+        {
+          "name": "llama-b13077-bin-win-cuda-13.5-arm64.zip",
+          "kind": "engine",
+          "size": 222448045,
+          "sha256": "dc18c00a958d0c3663a46c6a29f451f00a90e4c0c0f5971caf898403f506bdca"
+        },
+        {
+          "name": "cudart-llama-bin-win-cuda-13.5-arm64.zip",
+          "kind": "runtime",
+          "size": 278821062,
+          "sha256": "f89e7b2457f627d052dd99f42205ddfd01964454809754cdc649cffc74320dca"
+        }
+      ],
+      "executable": "llama-server.exe"
+    },
+    {
+      "id": "win-arm64-vulkan",
+      "platform": "windows",
+      "arch": "aarch64",
+      "backend": "vulkan",
+      "minDriver": null,
+      "priority": 30,
+      "assets": [
+        {
+          "name": "llama-b13077-bin-win-vulkan-arm64.zip",
+          "kind": "engine",
+          "size": 26207750,
+          "sha256": "7b31b8f8ca1f8f520a2b1482e340894ce72f9c11d06b29d3f5bd57b67e584ab8"
+        }
+      ],
+      "executable": "llama-server.exe"
+    },
+    {
+      "id": "win-arm64-cpu",
+      "platform": "windows",
+      "arch": "aarch64",
+      "backend": "cpu",
+      "minDriver": null,
+      "priority": 90,
+      "assets": [
+        {
+          "name": "llama-b13077-bin-win-cpu-arm64.zip",
+          "kind": "engine",
+          "size": 13569054,
+          "sha256": "41a817b75842d7a1cec716d29c2ffa558194d1520246ce1c2586bcbfb2b9ad9f"
+        }
+      ],
+      "executable": "llama-server.exe"
+    },
+    {
+      "id": "linux-x64-cuda-13.5",
+      "platform": "linux",
+      "arch": "x86_64",
+      "backend": "cuda",
+      "minDriver": "580.65",
+      "priority": 10,
+      "assets": [
+        {
+          "name": "llama-b13077-bin-ubuntu-cuda-13.5-x64.tar.gz",
+          "kind": "engine",
+          "size": 234223375,
+          "sha256": "83699cd4856a3b9d083183fbc4f9780155ac92192fec8d0b3b2cfd45860bc556"
+        },
+        {
+          "name": "cudart-llama-b13077-bin-ubuntu-cuda-13.5-x64.tar.gz",
+          "kind": "runtime",
+          "size": 444078989,
+          "sha256": "f0da53a3b0851659ecee4fbc2ce7f91ca08fb682752093a256321997308f487f"
+        }
+      ],
+      "executable": "llama-server"
+    },
+    {
+      "id": "linux-x64-cuda-12.8",
+      "platform": "linux",
+      "arch": "x86_64",
+      "backend": "cuda",
+      "minDriver": "525.60",
+      "priority": 15,
+      "assets": [
+        {
+          "name": "llama-b13077-bin-ubuntu-cuda-12.8-x64.tar.gz",
+          "kind": "engine",
+          "size": 230491085,
+          "sha256": "e9433b0e57bccae9555d17a923643f4a0cb71d16ceaccc9c6c7b3aa44b56995a"
+        },
+        {
+          "name": "cudart-llama-b13077-bin-ubuntu-cuda-12.8-x64.tar.gz",
+          "kind": "runtime",
+          "size": 594379622,
+          "sha256": "8a0b14a23e983a3407f355e94e05386ae74c903fb5603d98fc72a5491d86e6db"
+        }
+      ],
+      "executable": "llama-server"
+    },
+    {
+      "id": "linux-x64-vulkan",
+      "platform": "linux",
+      "arch": "x86_64",
+      "backend": "vulkan",
+      "minDriver": null,
+      "priority": 30,
+      "assets": [
+        {
+          "name": "llama-b13077-bin-ubuntu-vulkan-x64.tar.gz",
+          "kind": "engine",
+          "size": 36643404,
+          "sha256": "d497baad093ff1ecffb89d0c31f4ac9d3620f8789fa3e7f9c9f8b7d7528e2f83"
+        }
+      ],
+      "executable": "llama-server"
+    },
+    {
+      "id": "linux-x64-cpu",
+      "platform": "linux",
+      "arch": "x86_64",
+      "backend": "cpu",
+      "minDriver": null,
+      "priority": 90,
+      "assets": [
+        {
+          "name": "llama-b13077-bin-ubuntu-x64.tar.gz",
+          "kind": "engine",
+          "size": 23833919,
+          "sha256": "51ed6dd1371e96aaa678a8ed68cb182c30ff3ad26484110b75b21b1defe40033"
+        }
+      ],
+      "executable": "llama-server"
+    },
+    {
+      "id": "linux-arm64-cuda-13.5",
+      "platform": "linux",
+      "arch": "aarch64",
+      "backend": "cuda",
+      "minDriver": "580.65",
+      "priority": 10,
+      "assets": [
+        {
+          "name": "llama-b13077-bin-ubuntu-cuda-13.5-arm64.tar.gz",
+          "kind": "engine",
+          "size": 229176413,
+          "sha256": "f9889ba3970257278f454a027a609f5e4a6e6ec7051f62e83ddcbda18d65d716"
+        },
+        {
+          "name": "cudart-llama-b13077-bin-ubuntu-cuda-13.5-arm64.tar.gz",
+          "kind": "runtime",
+          "size": 559873910,
+          "sha256": "b796286e1847f810bd7cdce0fad56bd685fb238049ce1ba79d8d127e40899cc5"
+        }
+      ],
+      "executable": "llama-server"
+    },
+    {
+      "id": "linux-arm64-vulkan",
+      "platform": "linux",
+      "arch": "aarch64",
+      "backend": "vulkan",
+      "minDriver": null,
+      "priority": 30,
+      "assets": [
+        {
+          "name": "llama-b13077-bin-ubuntu-vulkan-arm64.tar.gz",
+          "kind": "engine",
+          "size": 29397598,
+          "sha256": "19ffbbf93b9e180a800b770b80be057b7f6130d2b6c21d9bacb56c49f4314b21"
+        }
+      ],
+      "executable": "llama-server"
+    },
+    {
+      "id": "linux-arm64-cpu",
+      "platform": "linux",
+      "arch": "aarch64",
+      "backend": "cpu",
+      "minDriver": null,
+      "priority": 90,
+      "assets": [
+        {
+          "name": "llama-b13077-bin-ubuntu-arm64.tar.gz",
+          "kind": "engine",
+          "size": 19369289,
+          "sha256": "004a211a19f9e842c9c261759a8925417aa65024578f1adc6d5d6196f6399e96"
+        }
+      ],
+      "executable": "llama-server"
+    },
+    {
+      "id": "macos-arm64-metal",
+      "platform": "macos",
+      "arch": "aarch64",
+      "backend": "metal",
+      "minDriver": null,
+      "priority": 10,
+      "assets": [
+        {
+          "name": "llama-b13077-bin-macos-arm64.tar.gz",
+          "kind": "engine",
+          "size": 17200162,
+          "sha256": "c482ded2152632a99384d3e54e59fd961e4c70230b10ecad4bb4b2a5dc65d8a9"
+        }
+      ],
+      "executable": "llama-server"
+    },
+    {
+      "id": "macos-x64-metal",
+      "platform": "macos",
+      "arch": "x86_64",
+      "backend": "metal",
+      "minDriver": null,
+      "priority": 10,
+      "assets": [
+        {
+          "name": "llama-b13077-bin-macos-x64.tar.gz",
+          "kind": "engine",
+          "size": 12816151,
+          "sha256": "b60145a22a11ddccf49cf2e1cfb3ad434ff45a66e3ee6395def0a2e66f3a08c5"
+        }
+      ],
+      "executable": "llama-server"
+    }
+  ]
+}

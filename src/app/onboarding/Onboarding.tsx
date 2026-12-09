@@ -1,0 +1,503 @@
+import { useCallback, useEffect, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { open } from "@tauri-apps/plugin-dialog";
+import { ArrowRight, FolderOpen, Loader2 } from "lucide-react";
+import { CompanionSlot } from "@/components/CompanionSlot";
+import { ipc, isTauri, toAppError } from "@/ipc/client";
+import type {
+  EngineSpecView,
+  RecommendedModel,
+} from "@/ipc/contracts";
+import { cn } from "@/lib/cn";
+import { spring } from "@/lib/motion";
+import { useUi } from "@/store/ui";
+import { formatBytes, quantGroups } from "@/app/models/format";
+import { ModelBrandIcon } from "@/app/models/ModelBrandIcon";
+import { TokuIntro } from "./TokuIntro";
+
+const STATUS_LABEL: Record<RecommendedModel["status"], string> = {
+  fits_vram: "влезает в VRAM",
+  moe_offload: "MoE-оффлоад",
+  partial_ram: "часть в RAM",
+  too_large: "нужно больше памяти",
+};
+
+function engineLabel(spec: EngineSpecView): string {
+  if (spec.backend === "cuda") {
+    const version = spec.id.match(/-cuda-([\d.]+)/)?.[1];
+    return version ? `CUDA ${version}` : "CUDA";
+  }
+  return spec.backend.toUpperCase();
+}
+
+export function Onboarding() {
+  const settings = useUi((state) => state.settings);
+  const setSettings = useUi((state) => state.setSettings);
+  const hardware = useUi((state) => state.hardware);
+  const setHardware = useUi((state) => state.setHardware);
+  const engineStatus = useUi((state) => state.engineStatus);
+  const setEngineStatus = useUi((state) => state.setEngineStatus);
+  const engineSpecs = useUi((state) => state.engineSpecs);
+  const setEngineSpecs = useUi((state) => state.setEngineSpecs);
+  const engineProgress = useUi((state) => state.engineProgress);
+  const setEngineProgress = useUi((state) => state.setEngineProgress);
+  const models = useUi((state) => state.models);
+  const setModels = useUi((state) => state.setModels);
+  const setSelectedModel = useUi((state) => state.setSelectedModel);
+  const selectedModelId = useUi((state) => state.selectedModelId);
+
+  const [step, setStep] = useState(0);
+  const [introDone, setIntroDone] = useState(false);
+  const [recommended, setRecommended] = useState<RecommendedModel[]>([]);
+  const [installing, setInstalling] = useState(false);
+  const [modelDownload, setModelDownload] = useState<{ repo: string; percent: number } | null>(null);
+  const [hardwareError, setHardwareError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isTauri() || useUi.getState().models.length) return;
+    let alive = true;
+    ipc.modelsList()
+      .then((list) => {
+        if (alive && !useUi.getState().models.length) setModels(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [setModels]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let alive = true;
+    if (!hardware) {
+      ipc
+        .hardwareDetect()
+        .then((report) => {
+          if (alive) setHardware(report);
+        })
+        .catch((cause) => {
+          if (alive) setHardwareError(toAppError(cause).message);
+        });
+    }
+    Promise.all([ipc.engineSpecs(), ipc.engineStatus()])
+      .then(([specs, status]) => {
+        if (!alive) return;
+        setEngineSpecs(specs);
+        setEngineStatus(status);
+      })
+      .catch(() => undefined);
+    ipc
+      .hfRecommended()
+      .then((items) => {
+        if (alive) setRecommended(items);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [
+    hardware,
+    setEngineSpecs,
+    setEngineStatus,
+    setHardware,
+  ]);
+
+  const finish = async () => {
+    const next = { ...settings, onboardingCompleted: true };
+    setSettings(next);
+    await ipc.settingsSet(next).catch(() => undefined);
+  };
+
+  const install = async () => {
+    const spec =
+      engineSpecs.find((item) => item.recommended) ?? engineSpecs[0];
+    if (!spec || installing) return;
+    setInstalling(true);
+    setError(null);
+    try {
+      await ipc.engineInstall(spec.id, setEngineProgress);
+      setEngineStatus(await ipc.engineStatus());
+    } catch (cause) {
+      setError(toAppError(cause).message);
+    } finally {
+      setInstalling(false);
+      setEngineProgress(null);
+    }
+  };
+
+  const importLocal = async () => {
+    if (!isTauri()) return;
+    setError(null);
+    try {
+      const selected = await open({
+        multiple: false,
+        filters: [{ name: "GGUF", extensions: ["gguf"] }],
+      });
+      if (typeof selected !== "string") return;
+      const imported = await ipc.modelsImport([selected], null);
+      const list = await ipc.modelsList();
+      setModels(list);
+      setSelectedModel(imported[0]?.id ?? list[0]?.id ?? null);
+    } catch (cause) {
+      setError(toAppError(cause).message);
+    }
+  };
+
+  const downloadRecommended = async (item: RecommendedModel) => {
+    if (modelDownload) return;
+    setError(null);
+    const installed = models.find((model) => model.sourceRepo === item.repo);
+    if (installed) {
+      setSelectedModel(installed.id);
+      return;
+    }
+    if (!item.quantId) {
+      setError("Для этой модели нет подходящего кванта.");
+      return;
+    }
+
+    setModelDownload({ repo: item.repo, percent: 0 });
+    try {
+      const files = await ipc.hfRepoFiles(item.repo);
+      const group = quantGroups(files).find((candidate) => candidate.key === item.quantId);
+      if (!group || !group.files.every((file, index) =>
+        (file.splitCount ?? 1) === group.files.length && (file.splitIndex ?? 1) === index + 1
+      )) {
+        throw new Error("В репозитории не найден полный набор файлов рекомендованного кванта.");
+      }
+
+      const model = await ipc.downloadModel({
+        repo: item.repo,
+        files: group.files.map((file) => file.filename),
+        mmproj: item.mmprojId,
+        modelName: item.name,
+      }, ({ percent }) => {
+        setModelDownload({ repo: item.repo, percent: Math.min(100, Math.max(0, percent)) });
+      });
+      setModels(await ipc.modelsList());
+      setSelectedModel(model.id);
+    } catch (cause) {
+      setError(toAppError(cause).message);
+    } finally {
+      setModelDownload(null);
+    }
+  };
+
+  const gpu = hardware?.gpus[0] ?? null;
+  const backend = gpu?.backends[0]
+    ? gpu.backends[0].toUpperCase()
+    : hardware
+      ? "CPU"
+      : "—";
+  const engineReady =
+    engineStatus.state === "installed" || engineStatus.state === "ready";
+  const spec = engineSpecs.find((item) => item.recommended) ?? engineSpecs[0];
+
+  const finishIntro = useCallback(() => setIntroDone(true), []);
+
+  if (!introDone) {
+    return <TokuIntro onDone={finishIntro} />;
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col bg-canvas">
+      <div className="flex h-11 shrink-0 items-center justify-between border-b border-line px-5">
+        <div className="flex items-center gap-2 text-[12px] text-ink">
+          <img
+            src="/favicon.png"
+            alt=""
+            width={14}
+            height={14}
+            draggable={false}
+            className="rounded-[2px]"
+          />
+          Toku
+        </div>
+        <button
+          type="button"
+          onClick={finish}
+          className="text-[11.5px] text-ink-3 transition-colors hover:text-ink-2"
+        >
+          Пропустить
+        </button>
+      </div>
+
+      <div className="flex min-h-0 flex-1 items-center justify-center px-6">
+        <div className="w-full max-w-[560px]">
+          <div className="flex justify-center">
+            <CompanionSlot
+              size={64}
+              state={
+                step === 0 && !hardware
+                  ? "thinking"
+                  : installing
+                    ? "downloading"
+                    : "idle"
+              }
+              progress={
+                engineProgress ? engineProgress.percent / 100 : undefined
+              }
+              track
+            />
+          </div>
+
+          <AnimatePresence mode="wait">
+            {step === 0 ? (
+              <motion.div
+                key="step-1"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.16 }}
+                className="mt-6"
+              >
+                <h1 className="text-center text-[16px] font-medium tracking-[-0.02em] text-ink">
+                  {hardware
+                    ? "Вот что у тебя внутри."
+                    : "Привет, я Toku. Смотрю твоё железо…"}
+                </h1>
+                <p className="mt-1.5 text-center text-[12px] text-ink-3">
+                  Всё считается локально. Ничего не уходит в облако.
+                </p>
+
+                <div className="mt-6 rounded-lg border border-line">
+                  <Fact
+                    label="Процессор"
+                    value={hardware?.cpuName ?? "определяем…"}
+                    note={
+                      hardware
+                        ? `${hardware.cpuPhysicalCores} ядер · ${hardware.cpuLogicalCores} потоков`
+                        : undefined
+                    }
+                  />
+                  <Fact
+                    label="Графика"
+                    value={gpu?.name ?? (hardware ? "Без дискретной GPU" : "определяем…")}
+                    note={gpu ? `${formatBytes(gpu.totalBytes ?? 0)} · ${backend}` : backend}
+                  />
+                  <Fact
+                    label="Память"
+                    value={
+                      hardware ? formatBytes(hardware.ramTotalBytes) : "определяем…"
+                    }
+                    note={
+                      hardware
+                        ? `${formatBytes(hardware.ramAvailableBytes)} свободно`
+                        : undefined
+                    }
+                    last
+                  />
+                </div>
+
+                {hardwareError ? (
+                  <div className="mt-3 text-center text-[11px] text-[#DC2626]">
+                    {hardwareError}
+                  </div>
+                ) : null}
+
+                <button
+                  type="button"
+                  disabled={!hardware && !hardwareError}
+                  onClick={() => setStep(1)}
+                  className="mt-6 flex h-9 w-full items-center justify-center gap-1.5 rounded-md bg-accent text-[12.5px] font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-40"
+                >
+                  {hardware ? "Дальше" : "Определяем…"}
+                  {hardware ? <ArrowRight size={13} /> : null}
+                </button>
+              </motion.div>
+            ) : step === 1 ? (
+              <motion.div
+                key="step-2"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={spring}
+                className="mt-6"
+              >
+                <h1 className="text-center text-[16px] font-medium tracking-[-0.02em] text-ink">
+                  {engineReady ? "Движок уже готов." : "Один клик до запуска."}
+                </h1>
+                <p className="mt-1.5 text-center text-[12px] text-ink-3">
+                  {engineReady
+                    ? "Выбери первую модель или подключи свой GGUF."
+                    : "Toku скачает сборку llama-server под твоё железо."}
+                </p>
+
+                {!engineReady ? (
+                  <div className="mt-5 rounded-lg border border-line p-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-[12px] text-ink">
+                          {spec ? engineLabel(spec) : "Сборка"}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[10.5px] text-ink-3">
+                          {spec ? formatBytes(spec.sizeBytes) : "—"}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={install}
+                        disabled={!spec || installing}
+                        className="h-7 shrink-0 rounded border border-line px-2.5 text-[11.5px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink disabled:opacity-50"
+                      >
+                        {installing ? "Установка…" : "Установить"}
+                      </button>
+                    </div>
+                    {engineProgress ? (
+                      <div className="mt-2.5">
+                        <div className="h-[2px] overflow-hidden bg-surface-3">
+                          <div
+                            className="h-full origin-left bg-accent transition-transform duration-150 ease-linear"
+                            style={{
+                              transform: `scaleX(${Math.max(0, Math.min(100, engineProgress.percent)) / 100})`,
+                            }}
+                          />
+                        </div>
+                        <div className="mt-1 flex justify-between font-mono text-[10px] text-ink-3">
+                          <span>
+                            {formatBytes(engineProgress.received)} из{" "}
+                            {formatBytes(engineProgress.total)}
+                          </span>
+                          <span>{engineProgress.percent.toFixed(0)}%</span>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                <div className="mt-4 grid grid-cols-2 gap-1.5">
+                  {recommended.slice(0, 2).map((item) => {
+                    const installed = models.find((model) => model.sourceRepo === item.repo);
+                    const active = installed?.id === selectedModelId;
+                    const progress = modelDownload?.repo === item.repo ? modelDownload : null;
+                    return (
+                      <button
+                        key={item.repo}
+                        type="button"
+                        data-onboarding-model={item.repo}
+                        disabled={modelDownload !== null}
+                        onClick={() => downloadRecommended(item)}
+                        className={cn(
+                          "flex min-w-0 items-start gap-2 rounded-md border bg-surface-1 p-2.5 text-left transition-colors hover:bg-surface-2",
+                          active ? "border-accent-hover" : "border-line",
+                        )}
+                      >
+                        <ModelBrandIcon name={item.repo} size={18} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[11.5px] text-ink">
+                            {item.name}
+                          </span>
+                          {item.quantId ? (
+                            <span className="mt-0.5 block truncate font-mono text-[9.5px] text-ink-3">
+                              {item.quantId.split("/")[0]}
+                            </span>
+                          ) : null}
+                          <span className="mt-0.5 block text-[10px] leading-[1.3] text-ink-3">
+                            {installed ? "Установлена" : `${formatBytes(item.sizeBytes)} · ${STATUS_LABEL[item.status]}`}
+                          </span>
+                          {progress ? (
+                            <span
+                              data-onboarding-progress
+                              role="progressbar"
+                              aria-label={`Загрузка ${item.name}`}
+                              aria-valuenow={Math.round(progress.percent)}
+                              className="mt-1.5 block text-[10px] text-ink-2"
+                            >
+                              {Math.round(progress.percent)}%
+                              <span className="mt-0.5 block h-[2px] overflow-hidden bg-surface-3">
+                                <span
+                                  className="block h-full origin-left bg-accent-hover transition-transform duration-150 ease-linear"
+                                  style={{ transform: `scaleX(${progress.percent / 100})` }}
+                                />
+                              </span>
+                            </span>
+                          ) : null}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-4 flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={importLocal}
+                    className="flex h-8 items-center gap-1.5 rounded border border-line px-2.5 text-[11.5px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink"
+                  >
+                    <FolderOpen size={12} />
+                    Подключить свой GGUF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={finish}
+                    className="flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-[12px] font-medium text-white transition-colors hover:bg-accent-hover"
+                  >
+                    Открыть Toku
+                    <ArrowRight size={13} />
+                  </button>
+                </div>
+                {error ? (
+                  <div className="mt-2 text-[11px] text-[#DC2626]">{error}</div>
+                ) : null}
+                {models.length > 0 ? (
+                  <div className="mt-2 text-[10.5px] text-ink-3">
+                    В библиотеке: {models.length}
+                  </div>
+                ) : null}
+              </motion.div>
+            ) : null}
+          </AnimatePresence>
+
+          <div className="mt-6 flex justify-center gap-1.5">
+            {[0, 1].map((index) => (
+              <span
+                key={index}
+                className={cn(
+                  "h-1 w-1 rounded-full transition-colors",
+                  index === step ? "bg-accent" : "bg-surface-3",
+                )}
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {installing ? (
+        <div className="pointer-events-none fixed bottom-4 right-4 flex items-center gap-2 rounded border border-line bg-surface-1 px-2.5 py-1.5 text-[10.5px] text-ink-3">
+          <Loader2 size={11} className="animate-spin" />
+          Устанавливаем движок
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function Fact({
+  label,
+  value,
+  note,
+  last,
+}: {
+  label: string;
+  value: string;
+  note?: string;
+  last?: boolean;
+}) {
+  return (
+    <div
+      className={cn(
+        "flex items-start justify-between gap-4 px-3 py-2.5",
+        last ? undefined : "border-b border-line",
+      )}
+    >
+      <span className="shrink-0 text-[11px] text-ink-3">{label}</span>
+      <div className="min-w-0 text-right">
+        <div className="truncate text-[12px] text-ink">{value}</div>
+        {note ? (
+          <div className="mt-0.5 font-mono text-[10px] text-ink-3">{note}</div>
+        ) : null}
+      </div>
+    </div>
+  );
+}

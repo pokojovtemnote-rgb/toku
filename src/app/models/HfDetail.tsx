@@ -1,0 +1,397 @@
+import { useEffect, useMemo, useState } from "react";
+import { AlertCircle, Pause, X } from "lucide-react";
+import { Select } from "@/components/Select";
+import { ipc, toAppError } from "@/ipc/client";
+import type {
+  DownloadProgress,
+  FitStatus,
+  HfSearchResult,
+  LocalModel,
+  ModelFile,
+  RepoAssessment,
+} from "@/ipc/contracts";
+import { cn } from "@/lib/cn";
+import { useUi } from "@/store/ui";
+import {
+  compactCount,
+  formatBytes,
+  mmprojFiles,
+  repoName,
+  visibleGroups,
+} from "./format";
+import { ModelBrandIcon } from "./ModelBrandIcon";
+
+const PHASE_LABEL: Record<DownloadProgress["phase"], string> = {
+  connecting: "Подключение",
+  downloading: "Скачивание",
+  verifying: "Проверка SHA256",
+  done: "Готово",
+  paused: "Пауза",
+  failed: "Ошибка",
+  cancelled: "Отменено",
+};
+
+const STATUS_LABEL: Record<FitStatus, string> = {
+  fits_vram: "влезает в VRAM",
+  moe_offload: "MoE-оффлоад",
+  partial_ram: "часть в RAM",
+  too_large: "не хватит памяти",
+};
+
+interface HfDetailProps {
+  repo: string;
+  summary: HfSearchResult | null;
+  onDownloaded: (model: LocalModel) => void;
+}
+
+export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
+  const [files, setFiles] = useState<ModelFile[] | null>(null);
+  const [assessment, setAssessment] = useState<RepoAssessment | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const [mmproj, setMmproj] = useState("");
+  const [progress, setProgress] = useState<DownloadProgress | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const setModelDownload = useUi((state) => state.setModelDownload);
+  const setDownloadRequest = useUi((state) => state.setDownloadRequest);
+  const setDownloadPaused = useUi((state) => state.setDownloadPaused);
+  const activeDownload = useUi((state) => state.modelDownload);
+
+  const track = (next: DownloadProgress | null) => {
+    setProgress(next);
+    setModelDownload(next);
+  };
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError(null);
+    setFiles(null);
+    setAssessment(null);
+    setActiveKey(null);
+    setMmproj("");
+    Promise.all([
+      ipc.hfRepoFiles(repo),
+      ipc.hfAssess(repo).catch(() => null),
+    ])
+      .then(([nextFiles, nextAssessment]) => {
+        if (!alive) return;
+        const groups = visibleGroups(nextFiles);
+        const recommended = nextAssessment?.quants.find(
+          (quant) => quant.recommended,
+        );
+        const recommendedGroup = recommended
+          ? groups.find((group) => group.sizeBytes === recommended.sizeBytes)
+          : null;
+        setFiles(nextFiles);
+        setAssessment(nextAssessment);
+        setActiveKey(recommendedGroup?.key ?? groups[0]?.key ?? null);
+        setMmproj(
+          nextAssessment?.mmprojs.find((item) => item.recommended)?.id ?? "",
+        );
+      })
+      .catch((cause) => {
+        if (alive) setError(toAppError(cause).message);
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [repo]);
+
+  const groups = useMemo(
+    () => (files ? visibleGroups(files) : []),
+    [files],
+  );
+  const active = groups.find((group) => group.key === activeKey) ?? null;
+  const estimate =
+    active && assessment
+      ? (assessment.quants.find(
+          (quant) => quant.sizeBytes === active.sizeBytes,
+        ) ?? null)
+      : null;
+
+  const projectors = useMemo(() => {
+    if (assessment && assessment.mmprojs.length > 0) {
+      return assessment.mmprojs.map((item) => ({
+        id: item.id,
+        label: `${item.label} · ${formatBytes(item.sizeBytes)}${
+          item.recommended ? " · рекомендуется" : ""
+        }`,
+      }));
+    }
+    return (files ? mmprojFiles(files) : []).map((file) => ({
+      id: file.filename,
+      label: `${file.filename.split("/").pop() ?? file.filename} · ${formatBytes(file.sizeBytes)}`,
+    }));
+  }, [assessment, files]);
+
+  const start = async () => {
+    if (!active || downloading) return;
+    if (activeDownload && !(paused && activeDownload.repo === repo)) return;
+    setDownloading(true);
+    setError(null);
+    track(null);
+    setPaused(false);
+    setDownloadPaused(false);
+    try {
+      const request = {
+        repo,
+        files: active.files.map((file) => file.filename),
+        mmproj: mmproj || null,
+        modelName: repoName(repo),
+      };
+      setDownloadRequest(request);
+      const model = await ipc.downloadModel(request, track);
+      track(null);
+      setDownloadRequest(null);
+      onDownloaded(model);
+    } catch (cause) {
+      const failure = toAppError(cause);
+      if (failure.code === "download_paused") {
+        setPaused(true);
+        setDownloadPaused(true);
+      } else if (failure.code === "download_cancelled") {
+        setPaused(false);
+        track(null);
+        setDownloadRequest(null);
+      } else {
+        setError(
+          failure.code === "hf_auth_required"
+            ? `${failure.message} Токен задаётся в Настройках.`
+            : failure.message,
+        );
+        track(null);
+        setDownloadRequest(null);
+      }
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const pause = async () => {
+    if (progress) {
+      setDownloadPaused(true);
+      await ipc.downloadPause(progress.downloadId);
+    }
+  };
+
+  const cancel = async () => {
+    if (progress) await ipc.downloadCancel(progress.downloadId).catch(() => false);
+    track(null);
+    setPaused(false);
+    setDownloadPaused(false);
+    setDownloadRequest(null);
+  };
+
+  return (
+    <div className="flex h-full flex-col" data-hf-detail>
+      <div className="border-b border-line px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <ModelBrandIcon name={repoName(repo)} size={16} />
+          <div className="truncate text-[12.5px] text-ink" title={repo}>
+            {repo}
+          </div>
+        </div>
+        <div className="mt-1.5 flex items-center gap-2.5 text-[10.5px] text-ink-3">
+          {summary ? (
+            <>
+              <span className="font-mono">
+                {compactCount(summary.downloads)} загрузок
+              </span>
+              <span>·</span>
+              <span className="font-mono">{summary.likes} ♥</span>
+              {summary.gated ? (
+                <>
+                  <span>·</span>
+                  <span className="text-[#D97706]">gated</span>
+                </>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        {loading ? (
+          <div className="py-2 text-[11.5px] text-ink-3">Загружаем файлы…</div>
+        ) : error ? (
+          <div className="flex items-start gap-2 text-[11.5px] leading-relaxed text-[#DC2626]">
+            <AlertCircle size={14} className="mt-0.5 shrink-0" />
+            <span>{error}</span>
+          </div>
+        ) : groups.length === 0 ? (
+          <div className="py-2 text-[11.5px] text-ink-3">
+            В этом репозитории нет GGUF-весов основной модели.
+          </div>
+        ) : (
+          <>
+            <div className="text-[10.5px] uppercase tracking-[0.08em] text-ink-3">
+              Кванты
+            </div>
+            <div className="mt-1.5 space-y-0.5">
+              {groups.map((group) => {
+                const quant =
+                  assessment?.quants.find(
+                    (item) => item.sizeBytes === group.sizeBytes,
+                  ) ?? null;
+                const selected = group.key === activeKey;
+                return (
+                  <button
+                    key={group.key}
+                    type="button"
+                    aria-pressed={selected}
+                    data-quant-row
+                    data-recommended={quant?.recommended ? "true" : "false"}
+                    onClick={() => setActiveKey(group.key)}
+                    className={cn(
+                      "flex h-8 w-full items-center gap-2 rounded px-2 text-left transition-colors",
+                      selected ? "bg-surface-3" : "hover:bg-surface-2",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "h-1 w-1 shrink-0 rounded-full",
+                        selected ? "bg-accent" : "bg-transparent",
+                      )}
+                    />
+                    <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-ink">
+                      {quant?.label ?? group.quantization}
+                    </span>
+                    {quant?.status === "too_large" ? (
+                      <span className="shrink-0 text-[9.5px] text-[#DC2626]">
+                        не поместится
+                      </span>
+                    ) : quant?.recommended ? (
+                      <span className="shrink-0 text-[10px] text-accent">
+                        рекомендуется
+                      </span>
+                    ) : null}
+                    <span className="shrink-0 font-mono text-[10.5px] text-ink-3">
+                      {formatBytes(group.sizeBytes)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {projectors.length > 0 ? (
+              <div className="mt-3 flex items-center justify-between gap-3">
+                <span className="text-[11px] text-ink-3">Проектор</span>
+                <Select
+                  label="Проектор"
+                  value={mmproj}
+                  onChange={setMmproj}
+                  options={[
+                    { value: "", label: "Без проектора" },
+                    ...projectors.map((item) => ({
+                      value: item.id,
+                      label: item.label,
+                    })),
+                  ]}
+                  className="w-[210px]"
+                />
+              </div>
+            ) : null}
+
+            {estimate ? (
+              <div className="mt-3 border-t border-line pt-2.5">
+                <div className="flex items-center justify-between gap-3 font-mono text-[10.5px] text-ink-3">
+                  <span>
+                    VRAM {formatBytes(estimate.requiredVramBytes)} · RAM{" "}
+                    {formatBytes(estimate.requiredRamBytes)}
+                  </span>
+                  <span
+                    className={cn(
+                      estimate.status === "too_large"
+                        ? "text-[#DC2626]"
+                        : estimate.status === "fits_vram"
+                          ? "text-ink-2"
+                          : "text-ink-2",
+                    )}
+                  >
+                    {STATUS_LABEL[estimate.status]}
+                  </span>
+                </div>
+              </div>
+            ) : null}
+
+            {progress ? (
+              <div className="mt-3 border-t border-line pt-2.5">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="truncate text-[11px] text-ink-2">
+                    {PHASE_LABEL[progress.phase]} · {progress.filename.split("/").pop()}
+                  </span>
+                  <span className="font-mono text-[10.5px] text-ink-3">
+                    {progress.percent.toFixed(0)}%
+                  </span>
+                </div>
+                <div className="mt-1.5 h-[2px] overflow-hidden bg-surface-3">
+                  <div
+                    className="h-full origin-left bg-accent transition-transform duration-150 ease-linear"
+                    style={{
+                      transform: `scaleX(${Math.max(0, Math.min(100, progress.percent)) / 100})`,
+                    }}
+                  />
+                </div>
+                <div className="mt-1.5 flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] text-ink-3">
+                    {formatBytes(progress.received)} из{" "}
+                    {formatBytes(progress.total)}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={pause}
+                      className="flex h-6 items-center gap-1 rounded border border-line px-1.5 text-[10.5px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink"
+                    >
+                      <Pause size={10} />
+                      Пауза
+                    </button>
+                    <button
+                      type="button"
+                      onClick={cancel}
+                      className="flex h-6 items-center gap-1 rounded border border-line px-1.5 text-[10.5px] text-ink-3 transition-colors hover:bg-surface-3 hover:text-ink"
+                    >
+                      <X size={10} />
+                      Отмена
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+          </>
+        )}
+      </div>
+
+      <div className="border-t border-line px-4 py-3">
+        <button
+          type="button"
+          disabled={!active || downloading}
+          onClick={start}
+          className={cn(
+            "h-8 w-full rounded-md text-[12px] font-medium transition-colors disabled:cursor-default disabled:opacity-40",
+            estimate?.status === "too_large"
+              ? "border border-line bg-surface-2 text-ink-2 hover:bg-surface-3 hover:text-ink"
+              : "bg-accent text-white hover:bg-accent-hover",
+          )}
+        >
+          {downloading
+            ? "Скачивание…"
+            : active
+              ? `${paused ? "Продолжить" : "Скачать"} ${estimate?.label ?? active.quantization} · ${formatBytes(active.sizeBytes)}`
+              : "Выберите квант"}
+        </button>
+        <div className="mt-2 text-center text-[10px] text-ink-3">
+          {paused
+            ? "Загрузка приостановлена, часть файла сохранена."
+            : "Файлы сохраняются в папку приложения."}
+        </div>
+      </div>
+    </div>
+  );
+}

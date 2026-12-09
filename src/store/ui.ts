@@ -1,0 +1,801 @@
+import { create } from "zustand";
+import { open } from "@tauri-apps/plugin-dialog";
+import { ipc, toAppError } from "@/ipc/client";
+import {
+  DEFAULT_SETTINGS,
+  NOT_INSTALLED,
+  type ChatAttachment,
+  type ChatEvent,
+  type ChatMessage,
+  type ChatTurn,
+  type ConversationSummary,
+  type DownloadProgress,
+  type DownloadRequest,
+  type EngineCapabilities,
+  type EngineSpecView,
+  type EngineStatus,
+  type HardwareReport,
+  type InstallProgress,
+  type LocalModel,
+  type ModelTarget,
+  type ProviderProfile,
+  type Settings,
+  type ToolApproval,
+  type ToolEvent,
+  type ToolId,
+  type ToolStatus,
+} from "@/ipc/contracts";
+
+export type { ToolId } from "@/ipc/contracts";
+export type ViewId = "chat" | "models" | "settings";
+
+export interface ToolStep {
+  streamId: string;
+  callId: string;
+  name: string;
+  messageId: string;
+  arguments?: unknown;
+  approval?: ToolApproval;
+  result?: unknown;
+  status: ToolStatus;
+  durationMs?: number;
+}
+
+export interface ChatMetrics {
+  ttftMs: number | null;
+  tokPerSec: number | null;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  samples: number[];
+}
+
+export interface StreamingState {
+  streamId: string;
+  assistantId: string;
+  startedAtMs: number;
+  firstTokenAtMs: number | null;
+  chars: number;
+  tokPerSec: number;
+  reasoning: boolean;
+}
+
+export interface ChatError {
+  code: string;
+  message: string;
+  retryable: boolean;
+}
+
+const EMPTY_METRICS: ChatMetrics = {
+  ttftMs: null,
+  tokPerSec: null,
+  promptTokens: null,
+  completionTokens: null,
+  samples: [],
+};
+
+interface UiState {
+  view: ViewId;
+  sidebarOpen: boolean;
+  telemetryOpen: boolean;
+  tools: Record<ToolId, boolean>;
+  workspaceRoot: string | null;
+  workspaceBusy: boolean;
+  toolSteps: ToolStep[];
+  chats: ConversationSummary[];
+  activeChatId: string | null;
+  messages: ChatMessage[];
+  chatLoading: boolean;
+  streaming: StreamingState | null;
+  chatError: ChatError | null;
+  metrics: ChatMetrics;
+  activeTarget: ModelTarget | null;
+  providers: ProviderProfile[];
+  selectedModelId: string | null;
+  modelHintAt: number | null;
+  composing: boolean;
+  visionActive: boolean;
+  commandOpen: boolean;
+  settings: Settings;
+  hardware: HardwareReport | null;
+  engineSpecs: EngineSpecView[];
+  engineStatus: EngineStatus;
+  engineProgress: InstallProgress | null;
+  modelDownload: DownloadProgress | null;
+  downloadRequest: DownloadRequest | null;
+  downloadPaused: boolean;
+  engineCaps: EngineCapabilities | null;
+  models: LocalModel[];
+  notice: string | null;
+  setView: (view: ViewId) => void;
+  toggleSidebar: () => void;
+  toggleTelemetry: () => void;
+  setTelemetryOpen: (open: boolean) => void;
+  loadWorkspace: () => Promise<void>;
+  chooseWorkspace: (clear?: boolean) => Promise<boolean>;
+  toggleTool: (tool: ToolId) => Promise<void>;
+  markEditRolledBack: (streamId: string, callId: string) => void;
+  newChat: () => void;
+  loadChats: () => Promise<void>;
+  openChat: (id: string) => Promise<void>;
+  deleteChat: (id: string) => Promise<void>;
+  renameChat: (id: string, title: string) => Promise<void>;
+  sendChat: (text: string, attachments: ChatAttachment[]) => Promise<boolean>;
+  abortChat: () => Promise<void>;
+  regenerate: () => Promise<boolean>;
+  setActiveTarget: (target: ModelTarget | null) => void;
+  setProviders: (providers: ProviderProfile[]) => void;
+  setSelectedModel: (id: string | null) => void;
+  setComposing: (composing: boolean) => void;
+  setVisionActive: (active: boolean) => void;
+  setCommandOpen: (open: boolean) => void;
+  editMessage: (id: string, content: string) => Promise<boolean>;
+  setSettings: (settings: Settings) => void;
+  setHardware: (hardware: HardwareReport | null) => void;
+  setModelDownload: (progress: DownloadProgress | null) => void;
+  setDownloadRequest: (request: DownloadRequest | null) => void;
+  setDownloadPaused: (paused: boolean) => void;
+  setEngineSpecs: (specs: EngineSpecView[]) => void;
+  setEngineStatus: (status: EngineStatus) => void;
+  setEngineProgress: (progress: InstallProgress | null) => void;
+  setEngineCaps: (caps: EngineCapabilities | null) => void;
+  setModels: (models: LocalModel[]) => void;
+  setNotice: (notice: string | null) => void;
+  dismissChatError: () => void;
+}
+
+function titleFrom(text: string): string {
+  const single = text.replace(/\s+/g, " ").trim();
+  return single.length > 48 ? `${single.slice(0, 47)}…` : single;
+}
+
+function localTarget(model: LocalModel): ModelTarget {
+  return {
+    kind: "local",
+    modelId: model.id,
+    modelName: model.name,
+    supportsVision: Boolean(model.mmprojPath),
+  };
+}
+
+function summaryFor(
+  conversationId: string,
+  title: string,
+  createdAtMs: number,
+): ConversationSummary {
+  const now = Date.now();
+  return {
+    id: conversationId,
+    title,
+    createdAtMs,
+    updatedAtMs: now,
+    messageCount: 2,
+  };
+}
+
+export const useUi = create<UiState>((set, get) => {
+  let stream: { id: string; controller: AbortController } | null = null;
+  let workspaceRequest = 0;
+
+  const settleTools = (streamId: string) => {
+    set((state) => ({
+      toolSteps: state.toolSteps.map((step) =>
+        step.streamId === streamId && (step.status === "running" || step.status === "waiting")
+          ? { ...step, status: "cancelled" }
+          : step,
+      ),
+    }));
+  };
+
+  const updateTool = (event: ToolEvent, messageId: string) => {
+    set((state) => {
+      const position = state.toolSteps.findIndex(
+        (step) => step.streamId === event.streamId && step.callId === event.callId,
+      );
+      const steps = [...state.toolSteps];
+      const previous = steps[position] ?? {
+        streamId: event.streamId,
+        callId: event.callId,
+        name: event.name,
+        messageId,
+      };
+      const update =
+        event.type === "toolCall" ? { status: "running" as const, arguments: event.arguments }
+        : event.type === "toolApprovalRequired" ? { status: "waiting" as const, approval: event.approval }
+        : { status: event.status, durationMs: event.durationMs, result: event.result };
+      steps[position === -1 ? steps.length : position] = { ...previous, ...update };
+      return { toolSteps: steps };
+    });
+  };
+
+  const finishStream = (message: ChatMessage, ended: boolean) => {
+    const state = get();
+    set({
+      messages: state.messages.map((item) =>
+        item.id === state.streaming?.assistantId ? message : item,
+      ),
+      streaming: null,
+    });
+    if (ended) {
+      void get().loadChats();
+    }
+  };
+
+  const submit = async (
+    turns: ChatTurn[],
+    display: {
+      userText: string;
+      attachments: ChatAttachment[];
+      createdAtMs: number;
+      appendUser: boolean;
+    },
+  ): Promise<boolean> => {
+    const state = get();
+    const target = state.activeTarget;
+    if (!target) {
+      set({ modelHintAt: Date.now() });
+      return false;
+    }
+    if (state.streaming) return false;
+
+    if (target.kind === "local") {
+      const actual = await ipc.engineStatus().catch(() => null);
+      if (actual) set({ engineStatus: actual });
+      const engine = actual ?? state.engineStatus;
+      if (engine.state === "ready" && engine.modelId !== target.modelId) {
+        try {
+          set({ engineStatus: await ipc.engineStop() });
+        } catch (cause) {
+          const error = toAppError(cause);
+          set({ chatError: error, modelHintAt: Date.now() });
+          return false;
+        }
+      }
+      const latest = get().engineStatus;
+      if (
+        latest.modelId !== target.modelId ||
+        (latest.state !== "ready" && latest.state !== "starting")
+      ) {
+        try {
+          const started = await ipc.engineStart(target.modelId);
+          set({ engineStatus: started });
+        } catch (cause) {
+          const error = toAppError(cause);
+          set({ chatError: error, modelHintAt: Date.now() });
+          return false;
+        }
+      }
+    }
+
+    const streamId = crypto.randomUUID();
+    const assistantId = `local-assistant-${streamId}`;
+    const userId = `local-user-${streamId}`;
+    const createdAtMs = display.createdAtMs;
+    const optimisticUser: ChatMessage = {
+      id: userId,
+      conversationId: state.activeChatId ?? "",
+      role: "user",
+      content: display.userText,
+      reasoning: null,
+      modelLabel: null,
+      providerId: null,
+      ttftMs: null,
+      tokPerSec: null,
+      promptTokens: null,
+      completionTokens: null,
+      attachments: display.attachments,
+      createdAtMs,
+    };
+    const optimisticAssistant: ChatMessage = {
+      id: assistantId,
+      conversationId: state.activeChatId ?? "",
+      role: "assistant",
+      content: "",
+      reasoning: null,
+      modelLabel:
+        target.kind === "local"
+          ? target.modelName
+          : `${target.providerName} · ${target.modelName}`,
+      providerId: target.kind === "provider" ? target.providerId : null,
+      ttftMs: null,
+      tokPerSec: null,
+      promptTokens: null,
+      completionTokens: null,
+      attachments: [],
+      createdAtMs: createdAtMs + 1,
+    };
+
+    set((current) => ({
+      messages: [
+        ...current.messages,
+        ...(display.appendUser ? [optimisticUser] : []),
+        optimisticAssistant,
+      ],
+      chatError: null,
+      modelHintAt: 0,
+      streaming: {
+        streamId,
+        assistantId,
+        startedAtMs: performance.now(),
+        firstTokenAtMs: null,
+        chars: 0,
+        tokPerSec: 0,
+        reasoning: false,
+      },
+      metrics: { ...EMPTY_METRICS, samples: [] },
+    }));
+
+    const controller = new AbortController();
+    stream = { id: streamId, controller };
+    let lastSampleAt = 0;
+
+    const handle = (event: ChatEvent) => {
+      const active = get().streaming;
+      if (active?.streamId !== streamId) return;
+      if (event.type === "toolCall" || event.type === "toolApprovalRequired" || event.type === "toolResult") {
+        if (event.streamId === streamId) updateTool(event, active.assistantId);
+        return;
+      }
+      if (event.type === "start") {
+        set((current) => ({
+          activeChatId: event.conversationId,
+          messages: current.messages.map((message) =>
+            message.id === userId
+              ? { ...message, id: event.userMessageId, conversationId: event.conversationId }
+              : message.id === assistantId
+                ? {
+                    ...message,
+                    id: event.assistantMessageId,
+                    conversationId: event.conversationId,
+                  }
+                : message,
+          ),
+          streaming: current.streaming
+            ? { ...current.streaming, assistantId: event.assistantMessageId }
+            : current.streaming,
+          chats: current.chats.some((chat) => chat.id === event.conversationId)
+            ? current.chats.map((chat) =>
+                chat.id === event.conversationId
+                  ? { ...chat, updatedAtMs: Date.now(), messageCount: chat.messageCount + 2 }
+                  : chat,
+              )
+            : [
+                summaryFor(
+                  event.conversationId,
+                  titleFrom(display.userText),
+                  createdAtMs,
+                ),
+                ...current.chats,
+              ],
+        }));
+        return;
+      }
+      if (event.type === "reasoning") {
+        const active = get().streaming;
+        if (!active) return;
+        set((current) => ({
+          streaming: current.streaming
+            ? {
+                ...current.streaming,
+                firstTokenAtMs:
+                  current.streaming.firstTokenAtMs ?? performance.now(),
+                reasoning: true,
+              }
+            : current.streaming,
+        }));
+        set((current) => ({
+          messages: current.messages.map((message) =>
+            message.id === active.assistantId
+              ? { ...message, reasoning: (message.reasoning ?? "") + event.delta }
+              : message,
+          ),
+        }));
+        return;
+      }
+      if (event.type === "delta") {
+        const active = get().streaming;
+        if (!active) return;
+        const now = performance.now();
+        const first = active.firstTokenAtMs ?? now;
+        const chars = active.chars + event.delta.length;
+        const elapsed = Math.max((now - first) / 1000, 0.001);
+        const speed = chars / 4 / elapsed;
+        const ttft = first - active.startedAtMs;
+        const addSample = now - lastSampleAt > 280;
+        if (addSample) lastSampleAt = now;
+        set((current) => ({
+          messages: current.messages.map((message) =>
+            message.id === active.assistantId
+              ? { ...message, content: message.content + event.delta }
+              : message,
+          ),
+          streaming: current.streaming
+            ? {
+                ...current.streaming,
+                firstTokenAtMs: current.streaming.firstTokenAtMs ?? now,
+                chars,
+                tokPerSec: speed,
+              }
+            : current.streaming,
+          metrics: {
+            ...current.metrics,
+            ttftMs: Math.round(ttft),
+            tokPerSec: speed,
+            samples: addSample
+              ? [...current.metrics.samples.slice(-39), speed]
+              : current.metrics.samples,
+          },
+        }));
+        return;
+      }
+      if (event.type === "usage") {
+        set((current) => ({
+          metrics: {
+            ...current.metrics,
+            promptTokens: event.promptTokens,
+            completionTokens: event.completionTokens,
+          },
+        }));
+        return;
+      }
+      if (event.type === "done" || event.type === "aborted") {
+        const active = get().streaming;
+        const message = event.message;
+        finishStream(message, event.type === "done");
+        set((current) => ({
+          metrics: {
+            ...current.metrics,
+            ttftMs: event.ttftMs ?? current.metrics.ttftMs,
+            tokPerSec: event.tokPerSec ?? current.metrics.tokPerSec,
+            completionTokens:
+              event.message.completionTokens ?? current.metrics.completionTokens,
+            promptTokens: event.message.promptTokens ?? current.metrics.promptTokens,
+            samples:
+              event.tokPerSec != null
+                ? [...current.metrics.samples.slice(-39), event.tokPerSec]
+                : current.metrics.samples,
+          },
+          streaming: null,
+          messages: current.messages.map((item) =>
+            item.id === active?.assistantId || item.id === message.id
+              ? message
+              : item,
+          ),
+        }));
+        return;
+      }
+      if (event.type === "error") {
+        set({
+          streaming: null,
+          chatError: {
+            code: event.code,
+            message: event.message,
+            retryable: event.retryable,
+          },
+        });
+      }
+    };
+
+    try {
+      await ipc.chatStream(
+        {
+          streamId,
+          conversationId: get().activeChatId,
+          target,
+          messages: turns,
+          temperature: null,
+          maxTokens: null,
+          tools: { ...state.tools },
+        },
+        handle,
+      );
+      if (get().streaming?.streamId === streamId) {
+        set({ streaming: null });
+      }
+      return true;
+    } catch (cause) {
+      const error = toAppError(cause);
+      const active = get().streaming;
+      if (active?.streamId !== streamId) return false;
+      set((current) => ({
+        streaming: null,
+        chatError: error,
+        messages: current.messages.filter(
+          (message) =>
+            message.id !== active.assistantId ||
+            current.toolSteps.some((step) => step.messageId === message.id),
+        ),
+      }));
+      return false;
+    } finally {
+      settleTools(streamId);
+      if (stream?.id === streamId) stream = null;
+    }
+  };
+
+  return {
+    view: "chat",
+    sidebarOpen: true,
+    telemetryOpen: false,
+    tools: { web: false, files: false, terminal: false, mcp: false },
+    workspaceRoot: null,
+    workspaceBusy: false,
+    toolSteps: [],
+    chats: [],
+    activeChatId: null,
+    messages: [],
+    chatLoading: false,
+    streaming: null,
+    chatError: null,
+    metrics: EMPTY_METRICS,
+    activeTarget: null,
+    providers: [],
+    selectedModelId: null,
+    modelHintAt: null,
+    composing: false,
+    visionActive: false,
+    commandOpen: false,
+    settings: DEFAULT_SETTINGS,
+    hardware: null,
+    engineSpecs: [],
+    engineStatus: NOT_INSTALLED,
+    engineProgress: null,
+    modelDownload: null,
+    downloadRequest: null,
+    downloadPaused: false,
+    engineCaps: null,
+    models: [],
+    notice: null,
+
+    setView: (view) => set({ view }),
+    toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
+    toggleTelemetry: () => set((s) => ({ telemetryOpen: !s.telemetryOpen })),
+    setTelemetryOpen: (open) => set({ telemetryOpen: open }),
+    loadWorkspace: async () => {
+      const request = ++workspaceRequest;
+      try {
+        const path = await ipc.workspaceGet();
+        if (request === workspaceRequest && !get().workspaceBusy) {
+          set({ workspaceRoot: path });
+        }
+      } catch (cause) {
+        set({ notice: toAppError(cause).message });
+      }
+    },
+    chooseWorkspace: async (clear = false) => {
+      if (get().workspaceBusy || get().streaming) return false;
+      set({ workspaceBusy: true });
+      try {
+        const path = clear ? null : await open({ directory: true, multiple: false });
+        if (!clear && typeof path !== "string") return false;
+        const workspaceRoot = await ipc.workspaceSet(path);
+        set((state) => ({
+          workspaceRoot,
+          tools: workspaceRoot ? state.tools : { ...state.tools, files: false, terminal: false },
+        }));
+        return Boolean(workspaceRoot);
+      } catch (cause) {
+        set({ notice: toAppError(cause).message });
+        return false;
+      } finally {
+        set({ workspaceBusy: false });
+      }
+    },
+    toggleTool: async (tool) => {
+      const before = get();
+      if (!before.tools[tool] && (tool === "files" || tool === "terminal") && !before.workspaceRoot) {
+        if (!(await before.chooseWorkspace())) return;
+      }
+      set((state) => ({ tools: { ...state.tools, [tool]: !state.tools[tool] } }));
+    },
+    markEditRolledBack: (streamId, callId) => {
+      set((state) => ({
+        toolSteps: state.toolSteps.map((step) =>
+          step.streamId === streamId && step.callId === callId ? { ...step, status: "rolledBack" } : step,
+        ),
+      }));
+    },
+
+    newChat: () => {
+      const active = get().streaming;
+      if (active) void ipc.chatAbort(active.streamId);
+      set({
+        view: "chat",
+        activeChatId: null,
+        messages: [],
+        composing: false,
+        visionActive: false,
+        streaming: null,
+        chatError: null,
+      });
+    },
+
+    loadChats: async () => {
+      try {
+        set({ chats: await ipc.chatsList() });
+      } catch {
+        // Sidebar history stays empty when database access fails.
+      }
+    },
+
+    openChat: async (id) => {
+      const active = get().streaming;
+      if (active) void ipc.chatAbort(active.streamId);
+      set({ view: "chat", activeChatId: id, chatLoading: true, streaming: null });
+      try {
+        const detail = await ipc.chatGet(id);
+        const target = get().activeTarget;
+        const last = [...detail.messages]
+          .reverse()
+          .find((message) => message.role === "assistant");
+        set({
+          messages: detail.messages,
+          chatLoading: false,
+          metrics: last
+            ? {
+                ...EMPTY_METRICS,
+                ttftMs: last.ttftMs,
+                tokPerSec: last.tokPerSec,
+                promptTokens: last.promptTokens,
+                completionTokens: last.completionTokens,
+              }
+            : EMPTY_METRICS,
+          activeTarget: target,
+        });
+      } catch (cause) {
+        set({ chatLoading: false, chatError: toAppError(cause) });
+      }
+    },
+
+    deleteChat: async (id) => {
+      await ipc.chatDelete(id);
+      set((s) => ({
+        chats: s.chats.filter((chat) => chat.id !== id),
+        activeChatId: s.activeChatId === id ? null : s.activeChatId,
+        messages: s.activeChatId === id ? [] : s.messages,
+      }));
+    },
+
+    renameChat: async (id, title) => {
+      await ipc.chatRename(id, title);
+      set((s) => ({
+        chats: s.chats.map((chat) =>
+          chat.id === id ? { ...chat, title } : chat,
+        ),
+      }));
+    },
+
+    sendChat: async (text, attachments) => {
+      const trimmed = text.trim();
+      if (!trimmed) return false;
+      const target = get().activeTarget;
+      if (!target) {
+        set({ modelHintAt: Date.now() });
+        return false;
+      }
+      const state = get();
+      const turns: ChatTurn[] = state.messages
+        .filter((message) => message.role !== "system")
+        .map((message) => ({
+          role: message.role,
+          content: message.content,
+          reasoning: message.reasoning,
+          attachments: message.attachments,
+        }));
+      turns.push({ role: "user", content: trimmed, attachments });
+      return submit(turns, {
+        userText: trimmed,
+        attachments,
+        createdAtMs: Date.now(),
+        appendUser: true,
+      });
+    },
+
+    abortChat: async () => {
+      const active = get().streaming;
+      if (!active) return;
+      await ipc.chatAbort(active.streamId);
+    },
+
+    regenerate: async () => {
+      const state = get();
+      const target = state.activeTarget;
+      if (!target || state.streaming) return false;
+      const messages = [...state.messages];
+      let lastAssistant = -1;
+      for (let index = messages.length - 1; index >= 0; index -= 1) {
+        if (messages[index]?.role === "assistant") {
+          lastAssistant = index;
+          break;
+        }
+      }
+      if (lastAssistant < 0) return false;
+      const lastUser = [...messages.slice(0, lastAssistant)]
+        .reverse()
+        .find((message) => message.role === "user");
+      if (!lastUser) return false;
+      const kept = messages.slice(0, lastAssistant);
+      const turns: ChatTurn[] = kept.map((message) => ({
+        role: message.role,
+        content: message.content,
+        reasoning: message.reasoning,
+        attachments: message.attachments,
+      }));
+      set({ messages: kept });
+      return submit(turns, {
+        userText: lastUser.content,
+        attachments: lastUser.attachments,
+        createdAtMs: lastUser.createdAtMs,
+        appendUser: false,
+      });
+    },
+
+    setActiveTarget: (activeTarget) =>
+      set({
+        activeTarget,
+        selectedModelId:
+          activeTarget?.kind === "local" ? activeTarget.modelId : null,
+        modelHintAt: 0,
+      }),
+    setProviders: (providers) => set({ providers }),
+    setSelectedModel: (id) => {
+      const model = get().models.find((item) => item.id === id) ?? null;
+      set({
+        selectedModelId: id,
+        activeTarget: model ? localTarget(model) : null,
+        modelHintAt: 0,
+      });
+    },
+    setComposing: (composing) => set({ composing }),
+    setVisionActive: (visionActive) => set({ visionActive }),
+    setCommandOpen: (commandOpen) => set({ commandOpen }),
+    editMessage: async (id, content) => {
+      const state = get();
+      const conversationId = state.activeChatId;
+      if (!conversationId || state.streaming) return false;
+      try {
+        const detail = await ipc.chatEditMessage(conversationId, id, content);
+        const edited = detail.messages.find((message) => message.id === id);
+        if (!edited || edited.role !== "user") return false;
+        const turns: ChatTurn[] = detail.messages.map((message) => ({
+          role: message.role,
+          content: message.content,
+          reasoning: message.reasoning,
+          attachments: message.attachments,
+        }));
+        set({
+          messages: detail.messages,
+          metrics: { ...EMPTY_METRICS, samples: [] },
+          chatError: null,
+        });
+        return submit(turns, {
+          userText: edited.content,
+          attachments: edited.attachments,
+          createdAtMs: edited.createdAtMs,
+          appendUser: false,
+        });
+      } catch (cause) {
+        set({ chatError: toAppError(cause) });
+        return false;
+      }
+    },
+    setSettings: (settings) => set({ settings }),
+    setHardware: (hardware) => set({ hardware }),
+    setEngineSpecs: (engineSpecs) => set({ engineSpecs }),
+    setEngineStatus: (engineStatus) => set({ engineStatus }),
+    setEngineProgress: (engineProgress) => set({ engineProgress }),
+    setModelDownload: (modelDownload) => set({ modelDownload }),
+    setDownloadRequest: (downloadRequest) => set({ downloadRequest }),
+    setDownloadPaused: (downloadPaused) => set({ downloadPaused }),
+    setEngineCaps: (engineCaps) => set({ engineCaps }),
+    setModels: (models) => {
+      const current = get().activeTarget;
+      set({ models });
+      if (current?.kind === "local") {
+        const model = models.find((item) => item.id === current.modelId);
+        if (model) set({ activeTarget: localTarget(model) });
+      }
+    },
+    setNotice: (notice) => set({ notice }),
+    dismissChatError: () => set({ chatError: null }),
+  };
+});

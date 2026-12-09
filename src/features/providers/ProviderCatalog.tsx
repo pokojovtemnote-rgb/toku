@@ -1,0 +1,601 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  Check,
+  ChevronRight,
+  Eye,
+  EyeOff,
+  Loader2,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
+import type {
+  ProviderModel,
+  ProviderProfile,
+  ProviderProtocol,
+} from "@/ipc/contracts";
+import { ipc, toAppError } from "@/ipc/client";
+import { cn } from "@/lib/cn";
+import { spring } from "@/lib/motion";
+import { useUi } from "@/store/ui";
+import { PROVIDER_PRESETS, type ProviderPreset } from "@/app/providers/presets";
+
+function ProviderIcon({
+  preset,
+  size = 18,
+}: {
+  preset: ProviderPreset;
+  size?: number;
+}) {
+  const Icon = preset.icon;
+  return <Icon size={size} />;
+}
+
+function ProviderDialog({
+  preset,
+  profile,
+  onClose,
+  onSaved,
+}: {
+  preset: ProviderPreset;
+  profile: ProviderProfile | null;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [name, setName] = useState(profile?.name ?? preset.name);
+  const [baseUrl, setBaseUrl] = useState(profile?.baseUrl ?? preset.baseUrl);
+  const [protocol, setProtocol] = useState<ProviderProtocol>(
+    profile?.protocol ?? preset.protocol,
+  );
+  const [apiKey, setApiKey] = useState("");
+  const [showKey, setShowKey] = useState(false);
+  const [enabled, setEnabled] = useState<string[]>(profile?.enabledModels ?? []);
+  const [supportsVision, setSupportsVision] = useState(
+    profile?.supportsVision ?? false,
+  );
+  const [models, setModels] = useState<ProviderModel[]>([]);
+  const [query, setQuery] = useState("");
+  const [manual, setManual] = useState("");
+  const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
+  const [tested, setTested] = useState(Boolean(profile));
+  const nameRef = useRef<HTMLInputElement>(null);
+
+  const hasStoredKey = profile?.hasKey ?? false;
+  const needsKey = !preset.keyless;
+
+  const visibleModels = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return models.filter(
+      (model) =>
+        !needle ||
+        model.id.toLowerCase().includes(needle) ||
+        model.name.toLowerCase().includes(needle),
+    );
+  }, [models, query]);
+
+  const test = async () => {
+    setTesting(true);
+    setError(null);
+    setWarning(null);
+    try {
+      const result = await ipc.providerTest({
+        providerId: profile?.id ?? null,
+        preset: preset.id,
+        baseUrl: baseUrl.trim(),
+        protocol,
+        apiKey: apiKey.trim() ? apiKey.trim() : null,
+      });
+      setModels(result.models);
+      setWarning(result.warning);
+      setTested(true);
+      if (result.models.length === 0) {
+        setWarning(
+          result.warning ??
+            "Провайдер не вернул список моделей. Добавьте modelId вручную.",
+        );
+      }
+    } catch (cause) {
+      setError(toAppError(cause).message);
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const toggle = (id: string) => {
+    setEnabled((current) =>
+      current.includes(id)
+        ? current.filter((item) => item !== id)
+        : [...current, id],
+    );
+  };
+
+  const addManual = () => {
+    const id = manual.trim();
+    if (!id) return;
+    if (!enabled.includes(id)) setEnabled((current) => [...current, id]);
+    if (!models.some((model) => model.id === id)) {
+      setModels((current) => [...current, { id, name: id }]);
+    }
+    setManual("");
+  };
+
+  const save = async () => {
+    if (!baseUrl.trim()) {
+      setError("Укажите Base URL.");
+      return;
+    }
+    if (needsKey && !apiKey.trim() && !hasStoredKey && !preset.keyless) {
+      setError("Введите API-ключ.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await ipc.providerSave({
+        id: profile?.id ?? null,
+        preset: preset.id,
+        name: name.trim() || preset.name,
+        baseUrl: baseUrl.trim().replace(/\/+$/, ""),
+        protocol,
+        apiKey: apiKey.trim() ? apiKey.trim() : null,
+        enabledModels: enabled,
+        supportsVision,
+      });
+      onSaved();
+    } catch (cause) {
+      setError(toAppError(cause).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!profile) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await ipc.providerDelete(profile.id);
+      onSaved();
+    } catch (cause) {
+      setError(toAppError(cause).message);
+      setSaving(false);
+    }
+  };
+
+  useEffect(() => {
+    nameRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+
+  return (
+    <motion.div
+      className="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto bg-black/60 px-4 py-10"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+      data-provider-dialog
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.985, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={spring}
+        className="w-full max-w-[560px] rounded-lg border border-line-strong bg-surface-1"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-center gap-2.5 border-b border-line px-4 py-3">
+          <span className="grid h-8 w-8 place-items-center rounded-md border border-line bg-surface-2 text-ink">
+            <ProviderIcon preset={preset} size={18} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[13px] text-ink">{preset.name}</div>
+            <div className="truncate text-[10.5px] text-ink-3">
+              {protocol === "anthropic" ? "Anthropic Messages API" : "OpenAI-compatible API"}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Закрыть"
+            className="grid h-6 w-6 place-items-center rounded text-ink-3 hover:bg-surface-3 hover:text-ink"
+          >
+            <X size={14} />
+          </button>
+        </div>
+
+        <div className="space-y-4 px-4 py-4">
+          <label className="block">
+            <span className="text-[11px] text-ink-3">Название</span>
+            <input
+              ref={nameRef}
+              value={name}
+              aria-label="Название провайдера"
+              onChange={(event) => setName(event.target.value)}
+              className="mt-1 h-8 w-full rounded border border-line bg-surface-2 px-2.5 text-[12px] text-ink outline-none focus:border-line-strong"
+            />
+          </label>
+
+          <label className="block">
+            <span className="text-[11px] text-ink-3">Base URL</span>
+            <input
+              value={baseUrl}
+              aria-label="Base URL"
+              onChange={(event) => setBaseUrl(event.target.value)}
+              spellCheck={false}
+              className="mt-1 h-8 w-full rounded border border-line bg-surface-2 px-2.5 font-mono text-[11px] text-ink outline-none focus:border-line-strong"
+            />
+          </label>
+
+          {preset.id === "custom" ? (
+            <div>
+              <span className="text-[11px] text-ink-3">Протокол</span>
+              <div className="mt-1 inline-flex h-8 items-center gap-0.5 rounded-md border border-line bg-surface-2 p-0.5">
+                {(["openai", "anthropic"] as const).map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setProtocol(value)}
+                    aria-pressed={protocol === value}
+                    className={cn(
+                      "h-7 rounded px-2.5 text-[11px] transition-colors",
+                      protocol === value
+                        ? "bg-surface-3 text-ink"
+                        : "text-ink-3 hover:text-ink-2",
+                    )}
+                  >
+                    {value === "openai" ? "OpenAI-compatible" : "Anthropic"}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          <label className="block">
+            <span className="text-[11px] text-ink-3">
+              API-ключ{needsKey ? "" : " (необязательно)"}
+            </span>
+            <div className="relative mt-1">
+              <input
+                type={showKey ? "text" : "password"}
+                value={apiKey}
+                aria-label="API-ключ"
+                onChange={(event) => setApiKey(event.target.value)}
+                placeholder={
+                  hasStoredKey
+                    ? "Ключ сохранён — оставьте пустым, чтобы не менять"
+                    : needsKey
+                      ? "sk-…"
+                      : "Не требуется для локального сервера"
+                }
+                autoComplete="off"
+                spellCheck={false}
+                className="h-8 w-full rounded border border-line bg-surface-2 px-2.5 pr-8 font-mono text-[11px] text-ink outline-none focus:border-line-strong"
+              />
+              <button
+                type="button"
+                onClick={() => setShowKey((value) => !value)}
+                aria-label={showKey ? "Скрыть ключ" : "Показать ключ"}
+                className="absolute right-1 top-1 grid h-6 w-6 place-items-center rounded text-ink-3 hover:text-ink"
+              >
+                {showKey ? <EyeOff size={12} /> : <Eye size={12} />}
+              </button>
+            </div>
+            <span className="mt-1 block text-[10px] leading-relaxed text-ink-3">
+              Ключ хранится в системном хранилище ОС и уходит только напрямую в API
+              провайдера.
+            </span>
+          </label>
+
+          <div className="flex items-center justify-between border-t border-line pt-3">
+            <button
+              type="button"
+              data-provider-test
+              onClick={() => void test()}
+              disabled={testing || !baseUrl.trim()}
+              className="flex h-7 items-center gap-1.5 rounded border border-line bg-surface-2 px-2.5 text-[11px] text-ink-2 transition-colors hover:border-line-strong hover:text-ink disabled:opacity-50"
+            >
+              {testing ? (
+                <Loader2 size={12} className="animate-spin" />
+              ) : null}
+              {testing ? "Проверяю…" : "Проверить и загрузить модели"}
+            </button>
+            <span className="font-mono text-[10px] text-ink-3">
+              {enabled.length} выбрано
+            </span>
+          </div>
+
+          {error ? (
+            <div className="rounded border border-[#DC2626]/30 bg-[#DC2626]/5 px-2.5 py-2 text-[11px] text-[#F87171]">
+              {error}
+            </div>
+          ) : null}
+          {warning ? (
+            <div className="rounded border border-[#D97706]/30 bg-[#D97706]/5 px-2.5 py-2 text-[11px] text-[#FBBF24]">
+              {warning}
+            </div>
+          ) : null}
+
+          {tested ? (
+            <div className="border-t border-line pt-3">
+              <div className="flex items-center gap-2">
+                <label className="relative h-7 min-w-0 flex-1">
+                  <Search
+                    size={12}
+                    className="absolute left-2 top-1/2 -translate-y-1/2 text-ink-3"
+                  />
+                  <input
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder="Поиск по моделям"
+                    className="h-7 w-full rounded border border-line bg-surface-2 pl-7 pr-2 text-[11px] text-ink outline-none focus:border-line-strong"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setSupportsVision((value) => !value)}
+                  aria-pressed={supportsVision}
+                  className={cn(
+                    "h-7 shrink-0 rounded border px-2 text-[10.5px] transition-colors",
+                    supportsVision
+                      ? "border-line-strong bg-surface-3 text-ink"
+                      : "border-line text-ink-3 hover:text-ink",
+                  )}
+                >
+                  Vision
+                </button>
+              </div>
+
+              <div className="mt-2 max-h-[180px] overflow-y-auto rounded border border-line">
+                {visibleModels.length === 0 ? (
+                  <div className="px-2.5 py-3 text-[11px] text-ink-3">
+                    Модели не загружены. Добавьте ID вручную.
+                  </div>
+                ) : (
+                  visibleModels.map((model) => {
+                    const active = enabled.includes(model.id);
+                    return (
+                      <button
+                        key={model.id}
+                        type="button"
+                        onClick={() => toggle(model.id)}
+                        className="flex h-7 w-full items-center gap-2 border-b border-line px-2.5 text-left last:border-b-0 hover:bg-surface-2"
+                      >
+                        <span
+                          className={cn(
+                            "grid h-3.5 w-3.5 shrink-0 place-items-center rounded-sm border",
+                            active
+                              ? "border-accent bg-accent text-white"
+                              : "border-line-strong",
+                          )}
+                        >
+                          {active ? <Check size={9} strokeWidth={3} /> : null}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-ink-2">
+                          {model.id}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="mt-2 flex items-center gap-1.5">
+                <input
+                  value={manual}
+                  onChange={(event) => setManual(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      addManual();
+                    }
+                  }}
+                  placeholder="Добавить modelId вручную"
+                  spellCheck={false}
+                  className="h-7 min-w-0 flex-1 rounded border border-line bg-surface-2 px-2 font-mono text-[10.5px] text-ink outline-none focus:border-line-strong"
+                />
+                <button
+                  type="button"
+                  onClick={addManual}
+                  disabled={!manual.trim()}
+                  className="grid h-7 w-7 place-items-center rounded border border-line text-ink-3 hover:text-ink disabled:opacity-40"
+                  aria-label="Добавить модель"
+                >
+                  <Plus size={12} />
+                </button>
+              </div>
+
+              {enabled.length > 0 ? (
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {enabled.map((id) => (
+                    <span
+                      key={id}
+                      className="flex h-5 items-center gap-1 rounded border border-line bg-surface-2 px-1.5 font-mono text-[9.5px] text-ink-2"
+                    >
+                      {id}
+                      <button
+                        type="button"
+                        onClick={() => toggle(id)}
+                        aria-label={`Убрать ${id}`}
+                        className="text-ink-3 hover:text-ink"
+                      >
+                        <X size={9} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="flex items-center justify-between gap-2 border-t border-line px-4 py-3">
+          {profile ? (
+            <button
+              type="button"
+              onClick={() => void remove()}
+              disabled={saving}
+              className="flex h-7 items-center gap-1.5 rounded px-2 text-[11px] text-[#F87171] transition-colors hover:bg-[#DC2626]/10 disabled:opacity-50"
+            >
+              <Trash2 size={12} />
+              Отключить
+            </button>
+          ) : (
+            <span />
+          )}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-7 rounded px-2.5 text-[11px] text-ink-3 hover:text-ink"
+            >
+              Отмена
+            </button>
+            <button
+              type="button"
+              onClick={() => void save()}
+              disabled={saving}
+              className="h-7 rounded bg-accent px-3 text-[11px] text-white transition-colors hover:bg-accent-hover disabled:opacity-60"
+            >
+              {saving ? "Сохраняю…" : "Сохранить"}
+            </button>
+          </div>
+        </div>
+      </motion.div>
+    </motion.div>
+  );
+}
+
+export function ProviderCatalog() {
+  const providers = useUi((s) => s.providers);
+  const setProviders = useUi((s) => s.setProviders);
+  const [selected, setSelected] = useState<{
+    preset: ProviderPreset;
+    profile: ProviderProfile | null;
+  } | null>(null);
+
+  const refresh = async () => {
+    try {
+      setProviders(await ipc.providersList());
+    } catch {
+      setProviders([]);
+    }
+  };
+
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  const connected = PROVIDER_PRESETS.map((preset) => ({
+    preset,
+    profile: providers.find((profile) => profile.preset === preset.id) ?? null,
+  })).filter((item) => item.profile);
+
+  return (
+    <div data-provider-catalog>
+      {connected.length > 0 ? (
+        <div className="mb-4">
+          <div className="mb-1.5 text-[10px] uppercase tracking-[0.08em] text-ink-3">
+            Подключены
+          </div>
+          <div className="rounded-md border border-line">
+            {connected.map(({ preset, profile }) => (
+              <button
+                key={profile!.id}
+                type="button"
+                data-provider-profile={profile!.id}
+                onClick={() => setSelected({ preset, profile })}
+                className="flex h-11 w-full items-center gap-2.5 border-b border-line px-3 text-left last:border-b-0 hover:bg-surface-2"
+              >
+                <ProviderIcon preset={preset} size={17} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[12px] text-ink">
+                    {profile!.name}
+                  </span>
+                  <span className="block truncate font-mono text-[9.5px] text-ink-3">
+                    {profile!.baseUrl}
+                  </span>
+                </span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[10.5px] text-ink-3">
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 rounded-full",
+                      profile!.hasKey || preset.keyless ? "bg-[#34D399]" : "bg-[#FBBF24]",
+                    )}
+                  />
+                  {profile!.enabledModels.length} моделей
+                </span>
+                <ChevronRight size={13} className="shrink-0 text-ink-3" />
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      <div className="mb-1.5 text-[10px] uppercase tracking-[0.08em] text-ink-3">
+        Каталог
+      </div>
+      <div className="grid grid-cols-2 gap-1.5">
+        {PROVIDER_PRESETS.filter(
+          (preset) => !providers.some((profile) => profile.preset === preset.id),
+        ).map((preset) => (
+          <button
+            key={preset.id}
+            type="button"
+            data-provider-preset={preset.id}
+            onClick={() => setSelected({ preset, profile: null })}
+            className="flex h-12 items-center gap-2.5 rounded-md border border-line bg-surface-1 px-3 text-left transition-colors hover:border-line-strong hover:bg-surface-2"
+          >
+            <span className="text-ink-2">
+              <ProviderIcon preset={preset} size={18} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[11.5px] text-ink-2">
+                {preset.name}
+              </span>
+              <span className="block truncate text-[9.5px] text-ink-3">
+                {preset.protocol === "anthropic" ? "Anthropic" : "OpenAI-compatible"}
+              </span>
+            </span>
+            <Plus size={12} className="shrink-0 text-ink-3" />
+          </button>
+        ))}
+      </div>
+
+      <p className="mt-2 text-[10.5px] leading-relaxed text-ink-3">
+        Запросы идут напрямую с этой машины на Base URL провайдера. Toku не
+        использует прокси и не отправляет ключи на свои серверы.
+      </p>
+
+      <AnimatePresence>
+        {selected ? (
+          <ProviderDialog
+            preset={selected.preset}
+            profile={selected.profile}
+            onClose={() => setSelected(null)}
+            onSaved={() => {
+              setSelected(null);
+              void refresh();
+            }}
+          />
+        ) : null}
+      </AnimatePresence>
+    </div>
+  );
+}

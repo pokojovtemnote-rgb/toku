@@ -1,0 +1,479 @@
+import { useEffect, useRef, useState } from "react";
+import { motion, useReducedMotion } from "framer-motion";
+import { AlertCircle, Check, Copy, FileText, Pencil, RefreshCw, X } from "lucide-react";
+import { CompanionSlot } from "@/components/CompanionSlot";
+import type { ChatMessage } from "@/ipc/contracts";
+import { cn } from "@/lib/cn";
+import { useUi, type ToolStep } from "@/store/ui";
+import { Composer } from "./Composer";
+import { EmptyState } from "./EmptyState";
+import { Markdown } from "./Markdown";
+import { ReasoningBlock } from "./ReasoningBlock";
+import { ToolCard } from "./ToolCard";
+
+const FLIGHT = { type: "spring" as const, stiffness: 260, damping: 28, mass: 0.9 };
+
+function FlightCompanion({
+  size,
+  state,
+  track,
+  flight,
+  sleeping,
+}: {
+  size: number;
+  state: "idle" | "thinking" | "streaming" | "sleeping" | "vision" | "listening" | "tools" | "error";
+  track?: boolean;
+  flight?: boolean;
+  sleeping?: boolean;
+}) {
+  const reduced = useReducedMotion();
+  const slot = (
+    <CompanionSlot
+      size={size}
+      state={state}
+      track={track}
+      className={sleeping ? "-mt-1.5" : undefined}
+    />
+  );
+  if (!flight || reduced) return slot;
+  return (
+    <motion.div
+      layoutId="toku-active-companion"
+      transition={FLIGHT}
+      className="shrink-0"
+      data-toku-flight
+    >
+      {slot}
+    </motion.div>
+  );
+}
+
+function ThinkingDots() {
+  return (
+    <span className="inline-flex items-center gap-1 py-1" aria-label="Модель думает">
+      {[0, 1, 2].map((index) => (
+        <motion.span
+          key={index}
+          animate={{ opacity: [0.25, 1, 0.25] }}
+          transition={{ duration: 1.1, repeat: Infinity, delay: index * 0.16 }}
+          className="h-1 w-1 rounded-full bg-ink-3"
+        />
+      ))}
+    </span>
+  );
+}
+
+function MessageActions({
+  content,
+  onRegenerate,
+}: {
+  content: string;
+  onRegenerate: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="mt-1.5 flex items-center gap-3">
+      <button
+        type="button"
+        onClick={async () => {
+          await navigator.clipboard.writeText(content);
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 1400);
+        }}
+        className="flex items-center gap-1 text-[10.5px] text-ink-3 transition-colors hover:text-ink"
+      >
+        {copied ? <Check size={11} /> : <Copy size={11} />}
+        {copied ? "Скопировано" : "Копировать"}
+      </button>
+      <button
+        type="button"
+        onClick={onRegenerate}
+        className="flex items-center gap-1 text-[10.5px] text-ink-3 transition-colors hover:text-ink"
+      >
+        <RefreshCw size={11} />
+        Перегенерировать
+      </button>
+    </div>
+  );
+}
+
+function AssistantRow({
+  message,
+  last,
+  streaming,
+  steps,
+  onRegenerate,
+}: {
+  message: ChatMessage;
+  last: boolean;
+  streaming: boolean;
+  steps: ToolStep[];
+  onRegenerate: () => void;
+}) {
+  const live = useUi((state) =>
+    state.streaming?.assistantId === message.id ? state.streaming : null,
+  );
+  const toolStatus = steps.at(-1)?.status;
+  const chatState = live
+    ? message.content
+      ? "streaming"
+      : "thinking"
+    : last
+      ? "idle"
+      : "sleeping";
+  const state = live && toolStatus === "running" ? "tools"
+    : live && toolStatus === "waiting" ? "idle"
+    : last && toolStatus === "error" ? "error"
+    : chatState;
+  const ttft = live?.firstTokenAtMs
+    ? live.firstTokenAtMs - live.startedAtMs
+    : message.ttftMs;
+  const tokPerSec = live?.tokPerSec || message.tokPerSec;
+
+  return (
+    <div className="flex items-start gap-3" data-assistant-row>
+      <FlightCompanion
+        size={36}
+        state={state}
+        flight={streaming && steps.length === 0}
+        track={!streaming}
+        sleeping={!last && !streaming}
+      />
+      <div className="min-w-0 flex-1">
+        {message.reasoning ? (
+          <ReasoningBlock
+            text={message.reasoning}
+            streaming={Boolean(live)}
+            startedAtMs={live?.startedAtMs}
+            durationMs={null}
+          />
+        ) : null}
+        {steps.length ? (
+          <div className="mb-2 space-y-1.5" aria-label="Шаги инструментов">
+            {steps.map((step) => <ToolCard key={`${step.streamId}:${step.callId}`} step={step} />)}
+          </div>
+        ) : null}
+        {message.content ? (
+          <Markdown content={message.content} />
+        ) : live && toolStatus !== "waiting" && toolStatus !== "running" ? (
+          <ThinkingDots />
+        ) : null}
+        {!streaming && (tokPerSec || ttft) ? (
+          <div className="mt-2 font-mono text-[10px] text-ink-3">
+            {tokPerSec ? `${tokPerSec.toFixed(1)} tok/s` : null}
+            {tokPerSec && ttft ? " · " : null}
+            {ttft ? `TTFT ${Math.round(ttft)} ms` : null}
+            {message.completionTokens ? ` · ${message.completionTokens} tok` : null}
+          </div>
+        ) : null}
+        {last && !streaming && message.content ? (
+          <MessageActions content={message.content} onRegenerate={onRegenerate} />
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function UserRow({
+  message,
+  disabled,
+  onEdit,
+}: {
+  message: ChatMessage;
+  disabled: boolean;
+  onEdit: (id: string, content: string) => Promise<boolean>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(message.content);
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const save = async () => {
+    const value = draft.trim();
+    if (!value || busy) return;
+    if (value === message.content) {
+      setEditing(false);
+      return;
+    }
+    setBusy(true);
+    const ok = await onEdit(message.id, value);
+    setBusy(false);
+    if (ok) setEditing(false);
+  };
+
+  return (
+    <div className="group flex justify-end" data-user-row>
+      <div className="max-w-[85%]">
+        <div className="rounded-md border border-line bg-surface-2 px-3 py-2">
+          {message.attachments.length > 0 ? (
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {message.attachments.map((attachment) =>
+                attachment.kind === "image" ? (
+                  <img
+                    key={attachment.id}
+                    src={`data:${attachment.mime};base64,${attachment.dataBase64}`}
+                    alt={attachment.name}
+                    className="h-16 w-16 rounded border border-line object-cover"
+                  />
+                ) : (
+                  <span
+                    key={attachment.id}
+                    data-text-attachment
+                    className="flex h-7 max-w-[240px] items-center gap-1.5 rounded border border-line bg-surface-1 px-2 text-[10.5px] text-ink-2"
+                  >
+                    <FileText size={11} className="shrink-0 text-ink-3" />
+                    <span className="truncate">{attachment.name}</span>
+                  </span>
+                ),
+              )}
+            </div>
+          ) : null}
+          {editing ? (
+            <div className="w-[min(560px,70vw)]" data-edit-message-editor>
+              <textarea
+                value={draft}
+                rows={Math.min(8, Math.max(2, draft.split("\n").length))}
+                autoFocus
+                aria-label="Изменить сообщение"
+                onChange={(event) => setDraft(event.target.value)}
+                className="block w-full resize-y rounded border border-line bg-surface-1 px-2 py-1.5 text-[13px] leading-relaxed text-ink focus:border-line-strong focus:outline-none focus-visible:ring-1 focus-visible:ring-accent/35"
+              />
+              <div className="mt-1.5 flex justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraft(message.content);
+                    setEditing(false);
+                  }}
+                  className="h-6 rounded px-2 text-[10.5px] text-ink-3 hover:bg-surface-3 hover:text-ink"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="button"
+                  data-edit-submit
+                  disabled={busy || !draft.trim()}
+                  onClick={() => void save()}
+                  className="h-6 rounded bg-accent px-2.5 text-[10.5px] text-white hover:bg-accent-hover disabled:opacity-50"
+                >
+                  {busy ? "Отправляю…" : "Отправить"}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="whitespace-pre-wrap text-[13px] leading-relaxed text-ink">
+              {message.content}
+            </div>
+          )}
+        </div>
+        {!editing ? (
+          <div className="mt-1 flex justify-end gap-3 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+            <button
+              type="button"
+              data-user-copy
+              onClick={async () => {
+                await navigator.clipboard.writeText(message.content);
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 1400);
+              }}
+              className="flex items-center gap-1 text-[10.5px] text-ink-3 hover:text-ink"
+            >
+              {copied ? <Check size={11} /> : <Copy size={11} />}
+              {copied ? "Скопировано" : "Копировать"}
+            </button>
+            <button
+              type="button"
+              data-user-edit
+              disabled={disabled}
+              onClick={() => {
+                setDraft(message.content);
+                setEditing(true);
+              }}
+              className="flex items-center gap-1 text-[10.5px] text-ink-3 hover:text-ink disabled:opacity-40"
+            >
+              <Pencil size={11} />
+              Изменить
+            </button>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export function ChatView() {
+  const messages = useUi((s) => s.messages);
+  const streaming = useUi((s) => s.streaming);
+  const steps = useUi((s) => s.toolSteps);
+  const chatError = useUi((s) => s.chatError);
+  const regenerate = useUi((s) => s.regenerate);
+  const editMessage = useUi((s) => s.editMessage);
+  const abortChat = useUi((s) => s.abortChat);
+  const dismissChatError = useUi((s) => s.dismissChatError);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const stickRef = useRef(true);
+  const dragDepth = useRef(0);
+  const [dragging, setDragging] = useState(false);
+
+  useEffect(() => {
+    const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
+    const enter = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      dragDepth.current += 1;
+      setDragging(true);
+    };
+    const over = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    };
+    const leave = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      dragDepth.current = Math.max(0, dragDepth.current - 1);
+      if (dragDepth.current === 0) setDragging(false);
+    };
+    const drop = (event: DragEvent) => {
+      event.preventDefault();
+      dragDepth.current = 0;
+      setDragging(false);
+      const files = Array.from(event.dataTransfer?.files ?? []);
+      if (files.length > 0) {
+        window.dispatchEvent(new CustomEvent("toku:attach-files", { detail: files }));
+      }
+    };
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragover", over);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", drop);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!stickRef.current) return;
+    const node = scrollRef.current;
+    if (node) node.scrollTop = node.scrollHeight;
+  }, [messages, steps, streaming?.chars]);
+
+  const lastAssistantId = [...messages]
+    .reverse()
+    .find((message) => message.role === "assistant")?.id;
+  const streamSteps = steps.filter((step) => step.streamId === streaming?.streamId);
+  const streamLabel = streamSteps.some((step) => step.status === "waiting") ? "Ждёт подтверждения…"
+    : streamSteps.some((step) => step.status === "running") ? "Выполняет инструмент…"
+    : streaming?.reasoning ? "Размышляет…" : "Печатает…";
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      {messages.length === 0 ? (
+        <div className="flex min-h-0 flex-1 flex-col justify-center px-6 pb-12">
+          <div className="mx-auto w-full max-w-[760px]">
+            <EmptyState />
+            <div className="mt-7">
+              <Composer />
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div
+            ref={scrollRef}
+            onScroll={(event) => {
+              const node = event.currentTarget;
+              stickRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 90;
+            }}
+            className="min-h-0 flex-1 overflow-y-auto px-6 py-6"
+          >
+            <div className="mx-auto max-w-[760px] space-y-5">
+              {messages.map((message) =>
+                message.role === "assistant" ? (
+                  <AssistantRow
+                    key={message.id}
+                    message={message}
+                    last={message.id === lastAssistantId}
+                    streaming={streaming?.assistantId === message.id}
+                    steps={steps.filter((step) => step.messageId === message.id)}
+                    onRegenerate={regenerate}
+                  />
+                ) : (
+                  <UserRow
+                    key={message.id}
+                    message={message}
+                    disabled={Boolean(streaming)}
+                    onEdit={editMessage}
+                  />
+                ),
+              )}
+            </div>
+          </div>
+
+          {chatError ? (
+            <div className="mx-auto w-full max-w-[760px] px-6">
+              <div
+                role="alert"
+                className="mb-2 flex items-start gap-2 rounded-md border border-[#DC2626]/30 bg-[#DC2626]/5 px-3 py-2 text-[11.5px] text-[#F87171]"
+              >
+                <AlertCircle size={13} className="mt-0.5 shrink-0" />
+                <span className="min-w-0 flex-1">{chatError.message}</span>
+                <button
+                  type="button"
+                  onClick={dismissChatError}
+                  aria-label="Скрыть ошибку"
+                  className="shrink-0 text-ink-3 hover:text-ink"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="shrink-0 px-6 pb-5">
+            <div className="mx-auto max-w-[760px]">
+              {streaming ? (
+                <div className="mb-2 flex items-center justify-between px-0.5">
+                  <span className="text-[10.5px] text-ink-3">
+                    {streamLabel}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={abortChat}
+                    className={cn(
+                      "flex h-6 items-center gap-1.5 rounded border border-line px-2 text-[10.5px]",
+                      "text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink",
+                    )}
+                  >
+                    Остановить
+                  </button>
+                </div>
+              ) : null}
+              <Composer />
+            </div>
+          </div>
+        </>
+      )}
+      <span className="sr-only" aria-live="polite">
+        {streaming ? "Генерация ответа" : ""}
+      </span>
+      {dragging ? (
+        <div
+          className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-black/65 px-6"
+          data-drop-overlay
+        >
+          <div className="rounded-lg border border-line-strong bg-surface-1 px-6 py-4 text-center shadow-2xl">
+            <div className="text-[13px] font-medium text-ink">
+              Отпустите, чтобы прикрепить
+            </div>
+            <div className="mt-1 text-[11px] text-ink-3">
+              PNG, JPEG, WebP или текстовый файл
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

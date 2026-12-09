@@ -1,0 +1,11 @@
+[
+  {"id":"publisher/Model-GGUF","siblings":[{"rfilename":"weights-Q4_K.GGUF"}]},
+  {"id":"publisher/Model-LoRA","siblings":[{"rfilename":"weights.gguf"}]},
+  {"id":"publisher/Custom-GGUF","author":"ADAPTER-lab","siblings":[{"rfilename":"weights.gguf"}]},
+  {"id":"publisher/Model-Embedding","siblings":[{"rfilename":"weights.gguf"}]},
+  {"id":"publisher/Other-GGUF","author":"my-ReRanker","siblings":[{"rfilename":"weights.gguf"}]},
+  {"id":"publisher/Model-Safetensors","siblings":[{"rfilename":"model.safetensors"}]},
+  {"id":"publisher/Missing-Siblings"},
+  {"id":"publisher/Projector-GGUF","siblings":[{"rfilename":"mmproj-f16.gguf"}]},
+  {"id":"publisher/Aux-GGUF","siblings":[{"rfilename":"MTP/weights.gguf"}]}
+]

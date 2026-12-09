@@ -1,0 +1,271 @@
+import { useState } from "react";
+import { motion } from "framer-motion";
+import { Copy, X } from "lucide-react";
+import { formatBytes } from "@/app/models/format";
+import { useModelName } from "@/app/models/useModelName";
+import { IconButton } from "@/components/IconButton";
+import { cn } from "@/lib/cn";
+import { spring } from "@/lib/motion";
+import { useUi } from "@/store/ui";
+
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex h-6 min-w-0 items-center justify-between gap-3 pr-1.5">
+      <span className="min-w-0 truncate text-[11.5px] text-ink-3">{label}</span>
+      <span className="min-w-0 truncate text-right font-mono text-[11px] tabular-nums text-ink-2">
+        {value}
+      </span>
+    </div>
+  );
+}
+
+function Section({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="mt-3 border-t border-line pt-3">
+      <h2 className="text-[11px] font-medium text-ink-3">{title}</h2>
+      <div className="mt-1.5">{children}</div>
+    </section>
+  );
+}
+
+function Meter({
+  label,
+  used,
+  total,
+}: {
+  label: string;
+  used: number | null;
+  total: number | null;
+}) {
+  const percent =
+    used !== null && total !== null && total > 0
+      ? Math.min(100, Math.max(0, (used / total) * 100))
+      : 0;
+  return (
+    <div className="py-1">
+      <div className="flex min-w-0 items-center justify-between gap-3 pr-1.5">
+        <span className="text-[11.5px] text-ink-3">{label}</span>
+        <span className="min-w-0 truncate font-mono text-[10.5px] tabular-nums text-ink-2">
+          {used !== null && total !== null
+            ? `${formatBytes(used)} / ${formatBytes(total)}`
+            : "— / —"}
+        </span>
+      </div>
+      <div className="mt-1 h-[2px] overflow-hidden bg-surface-3">
+        <div
+          className="h-full bg-accent transition-[width] duration-300"
+          style={{ width: `${percent}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function Sparkline({ samples }: { samples: number[] }) {
+  const width = 248;
+  const height = 40;
+  if (samples.length < 2) {
+    return (
+      <div className="flex h-10 items-center justify-center rounded-sm border border-line bg-surface-2/40">
+        <span className="text-[10px] text-ink-3">Скорость появится при генерации</span>
+      </div>
+    );
+  }
+  const max = Math.max(...samples, 1);
+  const step = width / (samples.length - 1);
+  const points = samples
+    .map((value, index) => `${(index * step).toFixed(1)},${(height - (value / max) * (height - 4) - 2).toFixed(1)}`)
+    .join(" ");
+  return (
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      className="h-10 w-full"
+      role="img"
+      aria-label="Скорость генерации"
+    >
+      <line x1="0" y1={height - 1} x2={width} y2={height - 1} stroke="rgba(255,255,255,0.07)" />
+      <line x1="0" y1={height / 2} x2={width} y2={height / 2} stroke="rgba(255,255,255,0.04)" />
+      <polyline
+        points={points}
+        fill="none"
+        stroke="#8B5CF6"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export function TelemetryDock() {
+  const open = useUi((s) => s.telemetryOpen);
+  const setOpen = useUi((s) => s.setTelemetryOpen);
+  const settings = useUi((s) => s.settings);
+  const name = useModelName();
+  const target = useUi((s) => s.activeTarget);
+  const engine = useUi((s) => s.engineStatus);
+  const hardware = useUi((s) => s.hardware);
+  const streaming = useUi((s) => s.streaming);
+  const metrics = useUi((s) => s.metrics);
+  const [copied, setCopied] = useState(false);
+
+  const liveSpeed = streaming?.tokPerSec ?? metrics.tokPerSec;
+  const liveTtft = streaming?.firstTokenAtMs
+    ? streaming.firstTokenAtMs - streaming.startedAtMs
+    : metrics.ttftMs;
+  const samples = metrics.samples;
+  const gpu = hardware?.gpus[0] ?? null;
+  const vramUsed =
+    gpu?.totalBytes != null && gpu.freeBytes != null
+      ? Math.max(0, gpu.totalBytes - gpu.freeBytes)
+      : null;
+  const ramUsed =
+    hardware != null
+      ? Math.max(0, hardware.ramTotalBytes - hardware.ramAvailableBytes)
+      : null;
+
+  return (
+    <motion.aside
+      initial={false}
+      data-dock
+      animate={{ width: open ? 280 : 0 }}
+      transition={spring}
+      aria-hidden={!open}
+      inert={!open}
+      aria-label="Телеметрия"
+      className="shrink-0 overflow-hidden border-l border-line bg-surface-1"
+    >
+      <div className="flex h-full w-[280px] flex-col">
+        <div className="flex h-11 shrink-0 items-center justify-between border-b border-line px-4">
+          <span className="text-[12px] text-ink">Телеметрия</span>
+          <IconButton
+            label="Закрыть телеметрию"
+            onClick={() => setOpen(false)}
+            className="h-6 w-6"
+          >
+            <X size={14} strokeWidth={1.8} />
+          </IconButton>
+        </div>
+
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden px-4 pb-4">
+          <div className="flex items-center gap-2 py-2.5">
+            <span
+              className={cn(
+                "h-1.5 w-1.5 shrink-0 rounded-full",
+                name ? "bg-accent" : "bg-ink-3",
+              )}
+            />
+            <div className="min-w-0">
+              <div className="truncate text-[12px] text-ink">
+                {name ?? "Модель не выбрана"}
+              </div>
+              <div className="truncate text-[10.5px] text-ink-3">
+                {target?.kind === "provider"
+                  ? `Внешний API · ${target.providerName}`
+                  : engine.state === "ready"
+                    ? `Локальный движок · порт ${engine.port}`
+                    : "Локальная модель"}
+              </div>
+            </div>
+          </div>
+
+          {engine.state === "ready" && engine.port ? (
+            <div className="mb-2 flex min-w-0 items-center gap-2 rounded border border-line bg-surface-2/50 px-2 py-1">
+              <code className="min-w-0 flex-1 truncate font-mono text-[10px] text-ink-2">
+                http://127.0.0.1:{engine.port}/v1
+              </code>
+              <IconButton
+                label={copied ? "Скопировано" : "Копировать API URL"}
+                onClick={async () => {
+                  await navigator.clipboard.writeText(
+                    `http://127.0.0.1:${engine.port}/v1`,
+                  );
+                  setCopied(true);
+                  window.setTimeout(() => setCopied(false), 1400);
+                }}
+                className="h-5 w-5"
+              >
+                <Copy size={11} />
+              </IconButton>
+            </div>
+          ) : null}
+
+          <Section title="Скорость">
+            <div className="flex items-baseline gap-1.5 px-0.5 pb-1">
+              <span className="font-mono text-[24px] leading-none tabular-nums text-ink">
+                {liveSpeed ? liveSpeed.toFixed(1) : "—"}
+              </span>
+              <span className="text-[10.5px] text-ink-3">tok/s</span>
+              {streaming ? (
+                <span className="ml-auto flex items-center gap-1 text-[9.5px] text-ink-3">
+                  <motion.span
+                    animate={{ opacity: [0.3, 1, 0.3] }}
+                    transition={{ duration: 1.2, repeat: Infinity }}
+                    className="h-1 w-1 rounded-full bg-accent"
+                  />
+                  live
+                </span>
+              ) : null}
+            </div>
+            <Sparkline samples={samples} />
+            <Row
+              label="Первый токен"
+              value={liveTtft ? `${Math.round(liveTtft)} ms` : "— ms"}
+            />
+            <Row
+              label="Токены"
+              value={
+                metrics.promptTokens || metrics.completionTokens
+                  ? `${metrics.promptTokens} → ${metrics.completionTokens}`
+                  : "—"
+              }
+            />
+          </Section>
+
+          <Section title="Ресурсы">
+            <Meter label="VRAM" used={vramUsed} total={gpu?.totalBytes ?? null} />
+            <Meter
+              label="RAM"
+              used={ramUsed}
+              total={hardware?.ramTotalBytes ?? null}
+            />
+          </Section>
+
+          <Section title="Запуск">
+            <Row
+              label="Бэкенд"
+              value={
+                engine.backend
+                  ? engine.backend.toUpperCase()
+                  : (settings.preferredBackend ?? "Авто")
+              }
+            />
+            <Row
+              label="Контекст"
+              value={
+                settings.ctxLimit === null
+                  ? "Авто"
+                  : settings.ctxLimit.toLocaleString("ru-RU")
+              }
+            />
+            <Row label="Порт" value={engine.port ? String(engine.port) : "—"} />
+          </Section>
+
+          <p className="mt-auto pt-4 text-[10.5px] leading-relaxed text-ink-3">
+            {streaming
+              ? "Метрики считаются по живому потоку."
+              : samples.length > 0
+                ? "Последняя генерация в этом чате."
+                : "Запустите модель и отправьте сообщение."}
+          </p>
+        </div>
+      </div>
+    </motion.aside>
+  );
+}

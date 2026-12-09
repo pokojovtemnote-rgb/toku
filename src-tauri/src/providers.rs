@@ -1,0 +1,405 @@
+use std::time::Duration;
+
+use reqwest::{header::HeaderValue, Client, RequestBuilder, StatusCode, Url};
+use serde::{Deserialize, Serialize};
+
+use crate::error::{AppError, AppResult};
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ProviderProtocol {
+    Openai,
+    Anthropic,
+}
+
+impl ProviderProtocol {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Openai => "openai",
+            Self::Anthropic => "anthropic",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProviderPreset {
+    pub id: &'static str,
+    name: &'static str,
+    base_url: &'static str,
+    protocol: ProviderProtocol,
+    pub key_optional: bool,
+}
+
+impl ProviderPreset {
+    const fn new(id: &'static str, name: &'static str, base_url: &'static str) -> Self {
+        Self {
+            id,
+            name,
+            base_url,
+            protocol: ProviderProtocol::Openai,
+            key_optional: false,
+        }
+    }
+}
+
+pub(crate) const PRESETS: &[ProviderPreset] = &[
+    ProviderPreset::new("openai", "OpenAI", "https://api.openai.com/v1"),
+    ProviderPreset::new("deepseek", "DeepSeek", "https://api.deepseek.com/v1"),
+    ProviderPreset::new(
+        "gemini",
+        "Google Gemini",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+    ),
+    ProviderPreset::new("openrouter", "OpenRouter", "https://openrouter.ai/api/v1"),
+    ProviderPreset::new("groq", "Groq", "https://api.groq.com/openai/v1"),
+    ProviderPreset::new("xai", "xAI", "https://api.x.ai/v1"),
+    ProviderPreset::new("mistral", "Mistral", "https://api.mistral.ai/v1"),
+    ProviderPreset::new(
+        "qwen",
+        "Qwen/DashScope",
+        "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    ),
+    ProviderPreset::new("kimi", "Moonshot/Kimi", "https://api.moonshot.ai/v1"),
+    ProviderPreset::new("glm", "Zhipu/GLM", "https://api.z.ai/api/paas/v4"),
+    ProviderPreset::new("together", "Together", "https://api.together.xyz/v1"),
+    ProviderPreset::new(
+        "fireworks",
+        "Fireworks",
+        "https://api.fireworks.ai/inference/v1",
+    ),
+    ProviderPreset {
+        key_optional: true,
+        ..ProviderPreset::new("ollama", "Ollama", "http://127.0.0.1:11434/v1")
+    },
+    ProviderPreset {
+        protocol: ProviderProtocol::Anthropic,
+        ..ProviderPreset::new("anthropic", "Anthropic", "https://api.anthropic.com/v1")
+    },
+    ProviderPreset {
+        key_optional: true,
+        ..ProviderPreset::new("custom", "Custom OpenAI-compatible", "")
+    },
+];
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProviderProfile {
+    pub id: String,
+    pub preset: String,
+    pub name: String,
+    pub base_url: String,
+    pub protocol: ProviderProtocol,
+    pub enabled_models: Vec<String>,
+    pub supports_vision: bool,
+    pub has_key: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProviderSaveReq {
+    pub id: Option<String>,
+    pub preset: String,
+    pub name: String,
+    pub base_url: String,
+    pub protocol: ProviderProtocol,
+    pub enabled_models: Vec<String>,
+    pub supports_vision: bool,
+    pub api_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProviderTestReq {
+    pub provider_id: Option<String>,
+    pub preset: String,
+    pub base_url: String,
+    pub protocol: ProviderProtocol,
+    pub api_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ModelsResponse {
+    data: Vec<ListedModel>,
+}
+
+#[derive(Deserialize)]
+struct ListedModel {
+    id: String,
+    name: Option<String>,
+    display_name: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProviderModel {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProviderTestResult {
+    pub models: Vec<ProviderModel>,
+    pub warning: Option<String>,
+}
+
+pub(crate) fn normalize_base_url(raw: &str) -> AppResult<String> {
+    let raw = raw.trim();
+    let parseable =
+        if raw == "localhost" || raw.starts_with("localhost:") || raw.starts_with("localhost/") {
+            format!("http://{raw}")
+        } else {
+            raw.to_owned()
+        };
+    let invalid = || {
+        AppError::new(
+            "provider_invalid",
+            "Enter an HTTP(S) base URL without credentials, query, or fragment",
+            false,
+        )
+    };
+    let url = Url::parse(&parseable).map_err(|_| invalid())?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.has_host()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(invalid());
+    }
+    Ok(url.as_str().trim_end_matches('/').to_owned())
+}
+
+pub(crate) fn preset(id: &str) -> AppResult<&'static ProviderPreset> {
+    PRESETS
+        .iter()
+        .find(|preset| preset.id == id)
+        .ok_or_else(|| AppError::new("provider_invalid", "Unknown provider preset", false))
+}
+
+pub(crate) fn http_client() -> AppResult<Client> {
+    Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(180))
+        .build()
+        .map_err(|_| unreachable())
+}
+
+pub(crate) fn authenticated(
+    mut request: RequestBuilder,
+    preset: &str,
+    protocol: ProviderProtocol,
+    key: Option<&str>,
+) -> AppResult<RequestBuilder> {
+    if protocol == ProviderProtocol::Anthropic {
+        request = request.header("anthropic-version", "2023-06-01");
+    }
+    if let Some(key) = key.filter(|key| !key.is_empty()) {
+        let (header, raw) = match protocol {
+            ProviderProtocol::Openai => ("authorization", format!("Bearer {key}")),
+            ProviderProtocol::Anthropic => ("x-api-key", key.to_owned()),
+        };
+        let mut value = HeaderValue::from_str(&raw).map_err(|_| auth_error())?;
+        value.set_sensitive(true);
+        request = request.header(header, value);
+    }
+    if preset == "openrouter" {
+        request = request
+            .header("HTTP-Referer", "https://github.com/toku-app/toku")
+            .header("X-Title", "Toku");
+    }
+    Ok(request)
+}
+
+pub(crate) fn auth_error() -> AppError {
+    AppError::new(
+        "provider_auth",
+        "The provider requires a valid API key",
+        false,
+    )
+}
+
+pub(crate) fn unreachable() -> AppError {
+    AppError::new(
+        "provider_unreachable",
+        "Could not reach the model endpoint",
+        true,
+    )
+}
+
+pub(crate) fn status_error(status: StatusCode) -> AppError {
+    if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+        return auth_error();
+    }
+    AppError::new(
+        "provider_response",
+        format!("The endpoint returned HTTP {}", status.as_u16()),
+        status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS,
+    )
+}
+
+pub(crate) async fn test(
+    req: ProviderTestReq,
+    key: Option<String>,
+) -> AppResult<ProviderTestResult> {
+    let url = normalize_base_url(&req.base_url)?;
+    let request = authenticated(
+        http_client()?.get(format!("{url}/models")),
+        &req.preset,
+        req.protocol,
+        key.as_deref(),
+    )?;
+    let response = tokio::time::timeout(Duration::from_secs(20), request.send())
+        .await
+        .map_err(|_| unreachable())?
+        .map_err(|_| unreachable())?;
+    let status = response.status();
+    if status == StatusCode::NOT_FOUND && req.protocol == ProviderProtocol::Anthropic {
+        return Ok(ProviderTestResult {
+            models: ["claude-sonnet-4-6", "claude-opus-4-6", "claude-haiku-4-5"]
+                .into_iter()
+                .map(|id| ProviderModel {
+                    id: id.into(),
+                    name: id.into(),
+                })
+                .collect(),
+            warning: Some("Model listing is unavailable; showing common Claude model IDs".into()),
+        });
+    }
+    if !status.is_success() {
+        return Err(status_error(status));
+    }
+    let result: ModelsResponse = tokio::time::timeout(Duration::from_secs(20), response.json())
+        .await
+        .map_err(|_| unreachable())?
+        .map_err(|error| {
+            if error.is_decode() {
+                AppError::new(
+                    "provider_response",
+                    "The provider returned an invalid model list",
+                    false,
+                )
+            } else {
+                unreachable()
+            }
+        })?;
+    let models = result
+        .data
+        .into_iter()
+        .map(|model| ProviderModel {
+            name: model
+                .name
+                .or(model.display_name)
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| model.id.clone()),
+            id: model.id,
+        })
+        .collect();
+    Ok(ProviderTestResult {
+        models,
+        warning: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tiny_http::{Response, Server};
+
+    async fn test_models(
+        preset: &str,
+        protocol: ProviderProtocol,
+        status: u16,
+        body: &'static str,
+    ) -> AppResult<ProviderTestResult> {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}/v1/", server.server_addr());
+        let is_openrouter = preset == "openrouter";
+        let server = std::thread::spawn(move || {
+            let request = server
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap();
+            let header = |name| {
+                request
+                    .headers()
+                    .iter()
+                    .find(|header| header.field.equiv(name))
+                    .map(|header| header.value.as_str())
+            };
+            assert_eq!(request.url(), "/v1/models");
+            if protocol == ProviderProtocol::Anthropic {
+                assert_eq!(header("x-api-key"), Some("example-key"));
+                assert_eq!(header("anthropic-version"), Some("2023-06-01"));
+            } else {
+                assert_eq!(header("Authorization"), Some("Bearer example-key"));
+            }
+            if is_openrouter {
+                assert_eq!(
+                    header("HTTP-Referer"),
+                    Some("https://github.com/toku-app/toku")
+                );
+                assert_eq!(header("X-Title"), Some("Toku"));
+            }
+            request
+                .respond(Response::from_string(body).with_status_code(status))
+                .unwrap();
+        });
+        let result = test(
+            ProviderTestReq {
+                provider_id: None,
+                preset: preset.into(),
+                base_url,
+                protocol,
+                api_key: None,
+            },
+            Some("example-key".into()),
+        )
+        .await;
+        server.join().unwrap();
+        result
+    }
+
+    #[tokio::test]
+    async fn listing_models_parses_ids_names_and_openrouter_headers() {
+        let result = test_models(
+            "openrouter",
+            ProviderProtocol::Openai,
+            200,
+            r#"{"data":[{"id":"named","name":"Human name"},{"id":"fallback"}]}"#,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.models[0].name, "Human name");
+        assert_eq!(result.models[1].name, "fallback");
+        assert!(result.warning.is_none());
+    }
+
+    #[tokio::test]
+    async fn listing_models_maps_unauthorized_without_exposing_credentials() {
+        let error = test_models(
+            "openai",
+            ProviderProtocol::Openai,
+            401,
+            r#"{"error":"example-key"}"#,
+        )
+        .await
+        .err()
+        .unwrap();
+        assert_eq!(error.code, "provider_auth");
+        assert!(!error.message.contains("example-key"));
+    }
+
+    #[tokio::test]
+    async fn anthropic_404_returns_fallback_models_with_warning() {
+        let result = test_models("anthropic", ProviderProtocol::Anthropic, 404, "")
+            .await
+            .unwrap();
+        assert!(!result.models.is_empty());
+        assert!(result.warning.is_some());
+    }
+}

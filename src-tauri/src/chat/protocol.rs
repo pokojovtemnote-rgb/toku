@@ -1,0 +1,419 @@
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use futures_util::StreamExt;
+use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
+
+use super::tool_protocol::Round;
+use super::{ChatAttachment, ChatRole, ChatStreamReq, ChatTurn};
+use crate::error::{AppError, AppResult};
+use crate::providers::{self, ProviderProtocol};
+
+const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+const MAX_SSE_EVENT_BYTES: usize = 8 * 1024 * 1024;
+
+pub(crate) struct TargetEndpoint {
+    pub base_url: String,
+    pub protocol: ProviderProtocol,
+    pub preset: String,
+    pub key: Option<String>,
+    pub model: String,
+    pub model_label: String,
+    pub provider_id: Option<String>,
+    pub supports_vision: bool,
+}
+
+impl TargetEndpoint {
+    pub(super) fn payload(&self, req: &ChatStreamReq) -> AppResult<Value> {
+        let anthropic = self.protocol == ProviderProtocol::Anthropic;
+        let mut messages = Vec::new();
+        let mut system = Vec::new();
+        for turn in &req.messages {
+            if !turn.attachments.is_empty() {
+                if turn.role != ChatRole::User {
+                    return Err(AppError::new(
+                        "attachment_invalid",
+                        "Attachments are only accepted on user messages",
+                        false,
+                    ));
+                }
+                for attachment in &turn.attachments {
+                    validate_attachment(attachment, self.supports_vision)?;
+                }
+            }
+            if anthropic && turn.role == ChatRole::System {
+                system.push(turn.content.as_str());
+            } else {
+                messages.push(json!({ "role": turn.role.as_str(), "content": message_content(turn, anthropic) }));
+            }
+        }
+        let mut body = json!({ "model": self.model, "messages": messages, "stream": true });
+        if anthropic {
+            body["max_tokens"] = json!(req.max_tokens.unwrap_or(4096));
+            if !system.is_empty() {
+                body["system"] = json!(system.join("\n\n"));
+            }
+        } else {
+            body["stream_options"] = json!({ "include_usage": true });
+            if let Some(max_tokens) = req.max_tokens {
+                body["max_tokens"] = json!(max_tokens);
+            }
+        }
+        if let Some(temperature) = req.temperature {
+            body["temperature"] = json!(temperature);
+        }
+        Ok(body)
+    }
+
+    fn request(&self, body: &Value) -> AppResult<reqwest::RequestBuilder> {
+        let path = match self.protocol {
+            ProviderProtocol::Openai => "chat/completions",
+            ProviderProtocol::Anthropic => "messages",
+        };
+        let url = format!("{}/{path}", self.base_url.trim_end_matches('/'));
+        providers::authenticated(
+            providers::http_client()?
+                .post(url)
+                .header("accept", "text/event-stream")
+                .json(body),
+            &self.preset,
+            self.protocol,
+            self.key.as_deref(),
+        )
+    }
+}
+
+fn message_content(turn: &ChatTurn, anthropic: bool) -> Value {
+    let mut merged = turn.content.clone();
+    let mut images = Vec::new();
+    for attachment in &turn.attachments {
+        match attachment {
+            ChatAttachment::Image {
+                mime, data_base64, ..
+            } => images.push((mime, data_base64)),
+            ChatAttachment::Text { name, text, .. } => {
+                if !merged.is_empty() {
+                    merged.push_str("\n\n");
+                }
+                merged.push_str(&format!("--- {name} ---\n{text}"));
+            }
+        }
+    }
+    if images.is_empty() && (!anthropic || turn.role != ChatRole::User) {
+        return json!(merged);
+    }
+    let mut blocks = Vec::new();
+    if !merged.is_empty() || images.is_empty() {
+        blocks.push(json!({ "type": "text", "text": merged }));
+    }
+    for (mime, data_base64) in images {
+        blocks.push(if anthropic {
+            json!({ "type": "image", "source": { "type": "base64", "media_type": mime, "data": data_base64 } })
+        } else {
+            json!({ "type": "image_url", "image_url": { "url": format!("data:{mime};base64,{data_base64}") } })
+        });
+    }
+    json!(blocks)
+}
+
+fn validate_attachment(attachment: &ChatAttachment, supports_vision: bool) -> AppResult<()> {
+    match attachment {
+        ChatAttachment::Image {
+            mime, data_base64, ..
+        } => {
+            if !supports_vision {
+                return Err(AppError::new(
+                    "vision_unsupported",
+                    "The selected model does not accept images",
+                    false,
+                ));
+            }
+            let invalid = || {
+                AppError::new(
+                    "attachment_invalid",
+                    "Attach a valid base64-encoded PNG, JPEG, or WebP image",
+                    false,
+                )
+            };
+            let too_large = || {
+                AppError::new(
+                    "attachment_too_large",
+                    "Each image must be at most 20 MiB decoded",
+                    false,
+                )
+            };
+            if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/webp")
+                || data_base64.is_empty()
+            {
+                return Err(invalid());
+            }
+            // Reject oversized IPC inputs before allocating a decoded copy.
+            if data_base64.len() > MAX_IMAGE_BYTES.div_ceil(3) * 4 {
+                return Err(too_large());
+            }
+            if STANDARD.decode(data_base64).map_err(|_| invalid())?.len() > MAX_IMAGE_BYTES {
+                return Err(too_large());
+            }
+            Ok(())
+        }
+        ChatAttachment::Text { text, .. } => {
+            if text.trim().is_empty() || text.contains('\0') {
+                return Err(AppError::new(
+                    "attachment_invalid",
+                    "Attached text is empty or contains unsupported characters",
+                    false,
+                ));
+            }
+            if text.len() > 256 * 1024 {
+                return Err(AppError::new(
+                    "attachment_too_large",
+                    "Each text attachment must be at most 256 KiB",
+                    false,
+                ));
+            }
+            Ok(())
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Sse {
+    line: Vec<u8>,
+    data: Vec<u8>,
+}
+
+impl Sse {
+    pub(crate) fn feed(
+        &mut self,
+        bytes: &[u8],
+        mut event: impl FnMut(&[u8]) -> AppResult<bool>,
+    ) -> AppResult<bool> {
+        for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+            if self.line.len() + self.data.len() + line.len() > MAX_SSE_EVENT_BYTES {
+                return Err(invalid_stream());
+            }
+            self.line.extend_from_slice(line);
+            if line.ends_with(b"\n") && self.finish_line(&mut event)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn finish_line(&mut self, event: &mut impl FnMut(&[u8]) -> AppResult<bool>) -> AppResult<bool> {
+        let line = self.line.strip_suffix(b"\n").unwrap_or(&self.line);
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let mut terminal = false;
+        if line.is_empty() {
+            if !self.data.is_empty() {
+                terminal = event(&self.data[..self.data.len() - 1])?;
+                self.data.clear();
+            }
+        } else if let Some(data) = line.strip_prefix(b"data:") {
+            self.data
+                .extend_from_slice(data.strip_prefix(b" ").unwrap_or(data));
+            self.data.push(b'\n');
+        }
+        self.line.clear();
+        Ok(terminal)
+    }
+
+    pub(crate) fn finish(
+        mut self,
+        mut event: impl FnMut(&[u8]) -> AppResult<bool>,
+    ) -> AppResult<bool> {
+        if self.finish_line(&mut event)? {
+            return Ok(true);
+        }
+        self.finish_line(&mut event)
+    }
+}
+
+pub(super) enum Part<'a> {
+    Text(&'a str),
+    Reasoning(&'a str),
+    Usage {
+        prompt: Option<i64>,
+        completion: Option<i64>,
+    },
+}
+
+fn count(value: &Value) -> Option<i64> {
+    value.as_i64().filter(|count| *count >= 0)
+}
+
+fn invalid_stream() -> AppError {
+    AppError::new(
+        "chat_response",
+        "The model endpoint returned an invalid streaming response",
+        true,
+    )
+}
+
+fn handle_event(
+    bytes: &[u8],
+    protocol: ProviderProtocol,
+    mut emit: impl FnMut(Part<'_>),
+    finished_choice: &mut bool,
+    round: Option<&mut Round>,
+) -> AppResult<bool> {
+    if bytes == b"[DONE]" && protocol == ProviderProtocol::Openai {
+        return Ok(true);
+    }
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(false);
+    }
+    let value: Value = serde_json::from_slice(bytes).map_err(|_| invalid_stream())?;
+    let kind = value["type"].as_str().unwrap_or_default();
+    if kind == "error" || value.get("error").is_some_and(|error| !error.is_null()) {
+        return Err(AppError::new(
+            "chat_response",
+            "The model endpoint reported a streaming error",
+            true,
+        ));
+    }
+    if let Some(round) = round {
+        round.observe(protocol, &value)?;
+    }
+    match protocol {
+        ProviderProtocol::Openai => {
+            let choice = &value["choices"][0];
+            let delta = &choice["delta"];
+            if let Some(reasoning) = delta["reasoning_content"]
+                .as_str()
+                .or_else(|| delta["reasoning"].as_str())
+            {
+                emit(Part::Reasoning(reasoning));
+            }
+            if let Some(text) = delta["content"].as_str() {
+                emit(Part::Text(text));
+            }
+            *finished_choice |= choice["finish_reason"].is_string();
+            if let Some(usage) = value.get("usage").filter(|usage| usage.is_object()) {
+                emit(Part::Usage {
+                    prompt: count(&usage["prompt_tokens"]),
+                    completion: count(&usage["completion_tokens"]),
+                });
+            }
+        }
+        ProviderProtocol::Anthropic => match kind {
+            "content_block_start" => {
+                let block = &value["content_block"];
+                match block["type"].as_str() {
+                    Some("text") => emit(Part::Text(block["text"].as_str().unwrap_or_default())),
+                    Some("thinking") => emit(Part::Reasoning(
+                        block["thinking"].as_str().unwrap_or_default(),
+                    )),
+                    _ => {}
+                }
+            }
+            "content_block_delta" => {
+                let delta = &value["delta"];
+                match delta["type"].as_str() {
+                    Some("text_delta") => {
+                        emit(Part::Text(delta["text"].as_str().unwrap_or_default()))
+                    }
+                    Some("thinking_delta") => emit(Part::Reasoning(
+                        delta["thinking"].as_str().unwrap_or_default(),
+                    )),
+                    _ => {}
+                }
+            }
+            "message_start" | "message_delta" => {
+                let usage = if kind == "message_start" {
+                    &value["message"]["usage"]
+                } else {
+                    &value["usage"]
+                };
+                emit(Part::Usage {
+                    prompt: count(&usage["input_tokens"]),
+                    completion: count(&usage["output_tokens"]),
+                });
+            }
+            "message_stop" => return Ok(true),
+            _ => {}
+        },
+    }
+    Ok(false)
+}
+
+pub(super) async fn receive(
+    endpoint: &TargetEndpoint,
+    body: &Value,
+    token: &CancellationToken,
+    mut emit: impl FnMut(Part<'_>),
+) -> AppResult<Round> {
+    let response = endpoint
+        .request(body)?
+        .send()
+        .await
+        .map_err(|_| providers::unreachable())?;
+    if !response.status().is_success() {
+        return Err(providers::status_error(response.status()));
+    }
+    let mut stream = response.bytes_stream();
+    let mut sse = Sse::default();
+    let mut finished_choice = false;
+    let mut round = Round::default();
+    let track_tools = body.get("tools").is_some();
+    let mut event = |data: &[u8]| {
+        if token.is_cancelled() {
+            return Ok(true);
+        }
+        handle_event(
+            data,
+            endpoint.protocol,
+            &mut emit,
+            &mut finished_choice,
+            track_tools.then_some(&mut round),
+        )
+    };
+    while let Some(bytes) = stream.next().await {
+        if sse.feed(&bytes.map_err(|_| providers::unreachable())?, &mut event)? {
+            return Ok(round);
+        }
+    }
+    if sse.finish(event)? || finished_choice {
+        return Ok(round);
+    }
+    Err(AppError::new(
+        "chat_response",
+        "The model stream ended before completion",
+        true,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn openai_reasoning_is_a_fallback_without_duplicates() {
+        let mut parts = Vec::new();
+        let mut finished = false;
+        for event in [
+            br#"{"choices":[{"delta":{"reasoning":"fallback","content":"answer"}}]}"#.as_slice(),
+            br#"{"choices":[{"delta":{"reasoning_content":"primary","reasoning":"duplicate"}}]}"#,
+        ] {
+            handle_event(
+                event,
+                ProviderProtocol::Openai,
+                |part| match part {
+                    Part::Reasoning(text) => parts.push(("reasoning", text.to_owned())),
+                    Part::Text(text) => parts.push(("text", text.to_owned())),
+                    Part::Usage { .. } => panic!("unexpected usage"),
+                },
+                &mut finished,
+                None,
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            parts,
+            [
+                ("reasoning", "fallback".into()),
+                ("text", "answer".into()),
+                ("reasoning", "primary".into()),
+            ]
+        );
+    }
+}
