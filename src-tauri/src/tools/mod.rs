@@ -96,21 +96,18 @@ impl ToolState {
         Ok(())
     }
 
-    pub(crate) fn rollback(&self, id: &str, workspace: Option<&Path>) -> AppResult<()> {
+    pub(crate) fn rollback(&self, id: &str) -> AppResult<()> {
         let mut edits = self
             .edits
             .lock()
             .map_err(|_| AppError::internal("Edit registry lock is poisoned"))?;
-        let stored = edits
-            .get(id)
-            .filter(|stored| Some(stored.workspace.as_path()) == workspace)
-            .ok_or_else(|| {
-                AppError::new(
-                    "edit_not_found",
-                    "This edit is no longer available to roll back",
-                    false,
-                )
-            })?;
+        let stored = edits.get(id).ok_or_else(|| {
+            AppError::new(
+                "edit_not_found",
+                "This edit is no longer available to roll back",
+                false,
+            )
+        })?;
         let root = files::Workspace::open(&stored.workspace)?;
         if root.identity()? != stored.root {
             return Err(AppError::new(

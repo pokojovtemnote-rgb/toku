@@ -17,6 +17,8 @@ type Form = {
   url: string;
   token: string;
   allowedTools: string[];
+  env: Record<string, string>;
+  headers: Record<string, string>;
 };
 
 const empty: Form = {
@@ -29,6 +31,8 @@ const empty: Form = {
   url: "",
   token: "",
   allowedTools: [],
+  env: {},
+  headers: {},
 };
 
 function formFor(server?: McpServer): Form {
@@ -43,6 +47,8 @@ function formFor(server?: McpServer): Form {
     url: server.transport.type === "http" ? server.transport.url : "",
     token: "",
     allowedTools: server.allowedTools,
+    env: server.transport.type === "stdio" ? server.transport.env : {},
+    headers: server.transport.type === "http" ? server.transport.headers : {},
   };
 }
 
@@ -60,9 +66,9 @@ function requestFor(form: Form): McpSaveRequest {
               .split(/\r?\n/)
               .map((arg) => arg.trim())
               .filter(Boolean),
-            env: {},
+            env: form.env,
           }
-        : { type: "http", url: form.url.trim(), headers: {} },
+        : { type: "http", url: form.url.trim(), headers: form.headers },
     allowedTools: form.allowedTools,
     token: form.token.trim() || (form.id ? undefined : null),
   };

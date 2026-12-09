@@ -37,6 +37,7 @@ export interface ToolStep {
   arguments?: unknown;
   approval?: ToolApproval;
   result?: unknown;
+  display?: unknown;
   status: ToolStatus;
   durationMs?: number;
 }
@@ -201,7 +202,7 @@ export const useUi = create<UiState>((set, get) => {
       const update =
         event.type === "toolCall" ? { status: "running" as const, arguments: event.arguments }
         : event.type === "toolApprovalRequired" ? { status: "waiting" as const, approval: event.approval }
-        : { status: event.status, durationMs: event.durationMs, result: event.result };
+        : { status: event.status, durationMs: event.durationMs, result: event.result, display: event.display };
       steps[position === -1 ? steps.length : position] = { ...previous, ...update };
       return { toolSteps: steps };
     });

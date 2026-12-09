@@ -69,9 +69,9 @@ async fn edit_dispatch_requires_approval_and_can_roll_back_by_event_edit_id() {
         .unwrap();
     assert_eq!(applied["editId"], id);
     assert_eq!(fs::read_to_string(&path).unwrap(), "after\n");
-    state.rollback(&id, Some(dir.path())).unwrap();
+    state.rollback(&id).unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "before\n");
-    assert!(state.rollback(&id, Some(dir.path())).is_err());
+    assert!(state.rollback(&id).is_err());
 }
 
 #[tokio::test]

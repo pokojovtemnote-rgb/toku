@@ -12,7 +12,7 @@ use crate::chat::{ActiveStream, Decision};
 use crate::error::{AppError, AppResult};
 
 const COMMAND_LIMIT: usize = 4096;
-const OUTPUT_LIMIT: usize = 64 * 1024;
+const OUTPUT_LIMIT: usize = 16 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
@@ -195,9 +195,33 @@ async fn capture(mut input: impl AsyncRead + Unpin) -> std::io::Result<(String, 
         bytes.extend_from_slice(&buffer[..kept]);
         truncated |= kept < count;
     }
-    let text = String::from_utf8_lossy(&bytes);
+    let text = decode(&bytes);
     truncated |= text.len() > OUTPUT_LIMIT;
     Ok((super::files::bound(&text, OUTPUT_LIMIT).into(), truncated))
+}
+
+fn decode(bytes: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.to_owned();
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Globalization::{MultiByteToWideChar, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
+        // CP_OEMCP: cmd.exe and native tools write OEM code pages on Windows.
+        let codepage = 1u32;
+        let flags = MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0);
+        unsafe {
+            let needed = MultiByteToWideChar(codepage, flags, bytes, None);
+            if needed > 0 {
+                let mut wide = vec![0u16; needed as usize];
+                let written = MultiByteToWideChar(codepage, flags, bytes, Some(&mut wide));
+                if written > 0 {
+                    return String::from_utf16_lossy(&wide[..written as usize]);
+                }
+            }
+        }
+    }
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 fn cancelled() -> AppError {

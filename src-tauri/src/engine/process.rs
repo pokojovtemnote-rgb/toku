@@ -142,6 +142,7 @@ impl EngineRuntime {
                     req.ctx.unwrap_or(4096).to_string(),
                     "-ngl".into(),
                     req.n_gpu_layers.unwrap_or(0).to_string(),
+                    "--jinja".into(),
                 ],
                 mmproj: None,
             },

@@ -101,7 +101,7 @@ const server = createServer(async (req, res) => {
           },
         };
       } else if (scenario.includes("QA:web") && toolMessages.length === 0) {
-        call = { name: "web_search", arguments: { query: "Tauri framework" } };
+        call = { name: "web_search", arguments: { query: "Moscow weather" } };
       } else if (scenario.includes("QA:mcp") && toolMessages.length === 0) {
         const name = tools.find((tool) => tool.startsWith("mcp_"));
         if (name) {
@@ -135,12 +135,12 @@ const server = createServer(async (req, res) => {
         });
       } else {
         const answer = scenario.includes("QA:file")
-          ? "Файл прочитан и правка применена."
+          ? "I read the note and prepared an edit. Approve it to write the file."
           : scenario.includes("QA:terminal")
-            ? "Команда выполнена после подтверждения."
+            ? "I proposed a command. Approve it to run in the workspace."
             : scenario.includes("QA:web")
-              ? "Поиск выполнен, источники показаны."
-              : "MCP-инструмент выполнен.";
+              ? "Here is what I found on the web."
+              : "The MCP server replied.";
         for (const word of answer.split(/(?<=\s)/)) {
           if (closed) break;
           send({
@@ -161,9 +161,8 @@ const server = createServer(async (req, res) => {
     }
 
     const answer = hasImage
-      ? "На картинке белый компаньон Toku с двумя тёмными глазами и фиолетовой точкой."
-      : "Привет! Это потоковый ответ мок-провайдера Toku. Числа: 7, 42, 2026.";
-
+      ? "I can see the attached image. It looks like a clean screenshot of Toku."
+      : "Hello! I am a deterministic mock model used by the Toku QA scripts. Answer: 7, 42, 2026.";
     send({
       id: "chatcmpl-mock",
       object: "chat.completion.chunk",

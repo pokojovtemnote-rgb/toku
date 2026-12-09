@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
-import { motion } from "framer-motion";
+import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { ExternalLink, FolderOpen, X } from "lucide-react";
 import { Select } from "@/components/Select";
 import { EnginePanel } from "@/features/engine/EnginePanel";
 import { HardwarePanel } from "@/features/hardware/HardwarePanel";
@@ -11,8 +12,18 @@ import { detectLocale, useT } from "@/i18n";
 import type { TKey } from "@/i18n";
 import { APP_VERSION } from "@/lib/appVersion";
 import { cn } from "@/lib/cn";
-import { spring } from "@/lib/motion";
 import { useUi } from "@/store/ui";
+import type { ToolId } from "@/store/ui";
+import {
+  Segmented,
+  SettingNote,
+  SettingRow,
+  SettingsCard,
+  SettingsSwitch,
+  SettingValueRow,
+} from "./SettingsCard";
+import { SettingsNav } from "./SettingsNav";
+import type { SettingsSection } from "./SettingsNav";
 
 const CONTEXT_OPTIONS: Array<number | null> = [null, 4096, 8192, 16384, 32768, 65536];
 
@@ -35,47 +46,60 @@ const UI_SCALES: Array<{ value: UiScale; labelKey: TKey }> = [
   { value: "large", labelKey: "settings.uiScale.large" },
 ];
 
-function Row({
-  title,
-  description,
-  children,
-}: {
-  title: string;
-  description: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-6 border-b border-line py-3">
-      <div className="min-w-0">
-        <div className="text-[12.5px] text-ink">{title}</div>
-        <div className="mt-0.5 text-[11.5px] text-ink-3">{description}</div>
-      </div>
-      <div className="shrink-0">{children}</div>
-    </div>
-  );
-}
+const SECTION_TITLE: Record<SettingsSection, TKey> = {
+  general: "settings.nav.general",
+  engine: "settings.nav.engine",
+  providers: "settings.nav.providers",
+  agent: "settings.nav.agent",
+  search: "settings.nav.search",
+  mcp: "settings.nav.mcp",
+  about: "settings.nav.about",
+};
 
-function Section({
-  title,
-  children,
-}: {
-  title: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="mt-6">
-      <h2 className="text-[11px] font-medium text-ink-3">{title}</h2>
-      <div className="mt-1.5 border-t border-line">{children}</div>
-    </section>
-  );
-}
+const TOOL_ROWS: Array<{ id: ToolId; titleKey: TKey; descriptionKey: TKey }> = [
+  {
+    id: "files",
+    titleKey: "settings.agent.tool.files",
+    descriptionKey: "settings.agent.tool.filesDesc",
+  },
+  {
+    id: "terminal",
+    titleKey: "settings.agent.tool.terminal",
+    descriptionKey: "settings.agent.tool.terminalDesc",
+  },
+  {
+    id: "web",
+    titleKey: "settings.agent.tool.web",
+    descriptionKey: "settings.agent.tool.webDesc",
+  },
+  {
+    id: "mcp",
+    titleKey: "settings.agent.tool.mcp",
+    descriptionKey: "settings.agent.tool.mcpDesc",
+  },
+];
+
+const PANEL_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+
+const ACTION_BUTTON =
+  "h-7 rounded-md border border-line px-2.5 text-[11.5px] text-ink-2 transition-colors hover:border-line-strong hover:bg-surface-3 hover:text-ink disabled:cursor-default disabled:opacity-50";
+
+const INPUT_CLASS =
+  "h-7 rounded-md border border-line bg-surface-2 px-2 font-mono text-[11px] text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none focus-visible:ring-1 focus-visible:ring-accent/35";
 
 export function SettingsView() {
   const settings = useUi((s) => s.settings);
   const setSettings = useUi((s) => s.setSettings);
   const hardware = useUi((s) => s.hardware);
+  const workspaceRoot = useUi((s) => s.workspaceRoot);
+  const workspaceBusy = useUi((s) => s.workspaceBusy);
+  const chooseWorkspace = useUi((s) => s.chooseWorkspace);
+  const tools = useUi((s) => s.tools);
+  const toggleTool = useUi((s) => s.toggleTool);
   const language = useUi((s) => s.settings.language) ?? detectLocale();
   const t = useT();
+  const reducedMotion = useReducedMotion() ?? false;
+
   const backendOptions = BACKENDS.map((item) => ({
     value: item.value,
     label: item.labelKey ? t(item.labelKey) : (item.label ?? item.value),
@@ -88,6 +112,13 @@ export function SettingsView() {
     value: item.value,
     label: t(item.labelKey),
   }));
+  const contextOptions = CONTEXT_OPTIONS.map((value) => ({
+    value: value === null ? "auto" : String(value),
+    label: value === null ? t("common.auto") : `${value / 1024}K`,
+    mono: true,
+  }));
+
+  const [section, setSection] = useState<SettingsSection>("general");
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [token, setToken] = useState("");
   const [tokenSaved, setTokenSaved] = useState(false);
@@ -95,6 +126,11 @@ export function SettingsView() {
   const [searxngUrl, setSearxngUrl] = useState("");
   const [searchSaved, setSearchSaved] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, [section]);
 
   useEffect(() => {
     let alive = true;
@@ -198,281 +234,409 @@ export function SettingsView() {
     }
   };
 
+  const buildLabel = import.meta.env.PROD
+    ? t("settings.about.buildRelease")
+    : t("settings.about.buildDev");
+
+  const panelTransition = reducedMotion
+    ? { duration: 0.12 }
+    : { duration: 0.22, ease: PANEL_EASE };
+
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="max-w-[840px] px-6 py-6">
-        <h1 className="text-[15px] font-medium tracking-[-0.01em] text-ink">
-          {t("settings.title")}
-        </h1>
+    <div className="flex h-full min-h-0 bg-canvas">
+      <SettingsNav value={section} onChange={setSection} />
 
-        <Section title={t("settings.section.general")}>
-          <Row
-            title={t("settings.language.title")}
-            description={t("settings.language.desc")}
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={section}
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 10 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: -6 }}
+            transition={panelTransition}
+            className="mx-auto w-full max-w-[760px] px-7 py-7"
           >
-            <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface-1 p-0.5">
-              {(["en", "ru"] as const).map((value) => {
-                const active = language === value;
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    onClick={() => save({ language: value })}
-                    aria-pressed={active}
-                    className={cn(
-                      "rounded px-2.5 py-1 text-[11.5px] transition-colors",
-                      active ? "bg-ink text-bg" : "text-ink-3 hover:text-ink-2",
-                    )}
-                  >
-                    {value === "en"
-                      ? t("settings.language.english")
-                      : t("settings.language.russian")}
-                  </button>
-                );
-              })}
-            </div>
-          </Row>
-        </Section>
+            <h1 className="text-[15px] font-medium tracking-[-0.01em] text-ink">
+              {t(SECTION_TITLE[section])}
+            </h1>
 
-        <Section title={t("settings.section.model")}>
-          <Row
-            title={t("settings.ctx.title")}
-            description={t("settings.ctx.desc")}
-          >
-            <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface-1 p-0.5">
-              {CONTEXT_OPTIONS.map((value) => {
-                const active = settings.ctxLimit === value;
-                return (
-                  <button
-                    key={String(value)}
-                    type="button"
-                    onClick={() => save({ ctxLimit: value })}
-                    aria-pressed={active}
-                    className={cn(
-                      "relative h-6 rounded px-2 font-mono text-[11px] transition-colors",
-                      active ? "text-ink" : "text-ink-3 hover:text-ink-2",
-                    )}
-                  >
-                    {active ? (
-                      <motion.span
-                        layoutId="settings-context"
-                        transition={spring}
-                        className="absolute inset-0 rounded bg-surface-3"
+            <div className="mt-5 space-y-5">
+              {section === "general" ? (
+                <>
+                  <SettingsCard label={t("settings.section.interface")}>
+                    <SettingRow
+                      title={t("settings.language.title")}
+                      description={t("settings.language.desc")}
+                    >
+                      <Segmented
+                        value={language}
+                        label={t("settings.language.title")}
+                        layoutId="settings-language"
+                        onChange={(value) =>
+                          save({ language: value === "ru" ? "ru" : "en" })
+                        }
+                        options={[
+                          {
+                            value: "en",
+                            label: t("settings.language.english"),
+                          },
+                          {
+                            value: "ru",
+                            label: t("settings.language.russian"),
+                          },
+                        ]}
                       />
-                    ) : null}
-                    <span className="relative">
-                      {value === null ? t("common.auto") : `${value / 1024}K`}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </Row>
+                    </SettingRow>
+                    <SettingRow
+                      title={t("settings.uiScale.title")}
+                      description={t("settings.uiScale.desc")}
+                    >
+                      <Segmented
+                        value={settings.uiScale ?? "normal"}
+                        label={t("settings.uiScale.title")}
+                        layoutId="settings-scale"
+                        onChange={(value) =>
+                          save({ uiScale: value as UiScale })
+                        }
+                        options={scaleOptions}
+                      />
+                    </SettingRow>
+                  </SettingsCard>
 
-          <Row
-            title={t("settings.backend.title")}
-            description={t("settings.backend.desc")}
-          >
-            <Select
-              value={settings.preferredBackend ?? ""}
-              options={backendOptions}
-              onChange={(value) => save({ preferredBackend: value || null })}
-              label={t("settings.backend.title")}
-              className="w-[132px]"
-            />
-          </Row>
-        </Section>
+                  <SettingsCard label={t("settings.section.onboarding")}>
+                    <SettingRow
+                      title={t("settings.onboarding.title")}
+                      description={t("settings.onboarding.desc")}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => save({ onboardingCompleted: false })}
+                        className={ACTION_BUTTON}
+                      >
+                        {t("settings.onboarding.showAgain")}
+                      </button>
+                    </SettingRow>
+                  </SettingsCard>
 
-        <Section title={t("settings.section.search")}>
-          <Row
-            title={t("settings.searchProvider.title")}
-            description={t("settings.searchProvider.desc")}
-          >
-            <Select
-              value={webProvider}
-              options={searchProviderOptions}
-              onChange={changeProvider}
-              label={t("settings.searchProvider.label")}
-              className="w-[178px]"
-            />
-          </Row>
-          {webProvider === "searxng" ? (
-            <div className="border-b border-line py-3">
-              <div className="text-[12.5px] text-ink">
-                {t("settings.searxng.title")}
-              </div>
-              <div className="mt-0.5 text-[11.5px] leading-relaxed text-ink-3">
-                {t("settings.searxng.desc")}
-              </div>
-              <div className="mt-2 flex items-center gap-1.5">
-                <input
-                  value={searxngUrl}
-                  spellCheck={false}
-                  placeholder="https://searx.example.com"
-                  aria-label={t("settings.searxng.title")}
-                  onChange={(event) => {
-                    setSearxngUrl(event.target.value);
-                    setSearchSaved(false);
-                  }}
-                  className="h-7 min-w-0 flex-1 rounded border border-line bg-surface-2 px-2 font-mono text-[11px] text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none focus-visible:ring-1 focus-visible:ring-accent/35"
-                />
-                <button
-                  type="button"
-                  onClick={() => void saveSearch()}
-                  className="h-7 rounded border border-line px-2 text-[11px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink"
-                >
-                  {searchSaved ? t("common.saved") : t("common.save")}
-                </button>
-              </div>
-              {searchError ? (
-                <p className="mt-1.5 text-[11px] text-[#F87171]">{searchError}</p>
+                  <SettingsCard label={t("settings.section.hf")}>
+                    <div className="py-3">
+                      <div className="flex flex-wrap items-start justify-between gap-4">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[12.5px] text-ink">
+                            {t("settings.hf.title")}
+                          </div>
+                          <div className="mt-0.5 text-[11.5px] leading-relaxed text-ink-3">
+                            {t("settings.hf.desc")}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <input
+                            type="password"
+                            value={token}
+                            autoComplete="off"
+                            spellCheck={false}
+                            placeholder={
+                              tokenSaved
+                                ? t("settings.hf.savedPlaceholder")
+                                : t("settings.hf.placeholder")
+                            }
+                            aria-label={t("settings.hf.aria")}
+                            onChange={(event) => setToken(event.target.value)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter") {
+                                void saveToken();
+                              }
+                            }}
+                            className={cn(INPUT_CLASS, "w-[176px]")}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void saveToken()}
+                            className={ACTION_BUTTON}
+                          >
+                            {t("common.save")}
+                          </button>
+                          {tokenSaved ? (
+                            <button
+                              type="button"
+                              onClick={() => void removeToken()}
+                              className={cn(ACTION_BUTTON, "border-transparent")}
+                            >
+                              {t("common.delete")}
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                      <div className="mt-2 flex items-center gap-1.5 text-[11px] text-ink-3">
+                        <span
+                          className={cn(
+                            "h-[5px] w-[5px] rounded-full",
+                            tokenSaved ? "bg-accent" : "bg-ink-3",
+                          )}
+                        />
+                        {tokenSaved
+                          ? t("settings.hf.savedPlaceholder")
+                          : t("settings.hf.notSaved")}
+                      </div>
+                      {tokenError ? (
+                        <p className="mt-1.5 text-[11px] text-[#F87171]">
+                          {tokenError}
+                        </p>
+                      ) : null}
+                    </div>
+                  </SettingsCard>
+                </>
+              ) : null}
+
+              {section === "engine" ? (
+                <>
+                  <SettingsCard label={t("settings.section.hardware")}>
+                    <HardwarePanel report={hardware} />
+                  </SettingsCard>
+
+                  <SettingsCard label={t("settings.section.engine")}>
+                    <EnginePanel />
+                  </SettingsCard>
+
+                  <SettingsCard label={t("settings.section.model")}>
+                    <SettingRow
+                      title={t("settings.ctx.title")}
+                      description={t("settings.ctx.desc")}
+                    >
+                      <Segmented
+                        value={
+                          settings.ctxLimit === null
+                            ? "auto"
+                            : String(settings.ctxLimit)
+                        }
+                        label={t("settings.ctx.title")}
+                        layoutId="settings-context"
+                        onChange={(value) =>
+                          save({
+                            ctxLimit:
+                              value === "auto" ? null : Number(value),
+                          })
+                        }
+                        options={contextOptions}
+                      />
+                    </SettingRow>
+                    <SettingRow
+                      title={t("settings.backend.title")}
+                      description={t("settings.backend.desc")}
+                    >
+                      <Select
+                        value={settings.preferredBackend ?? ""}
+                        options={backendOptions}
+                        onChange={(value) =>
+                          save({ preferredBackend: value || null })
+                        }
+                        label={t("settings.backend.title")}
+                        className="w-[132px]"
+                      />
+                    </SettingRow>
+                  </SettingsCard>
+                </>
+              ) : null}
+
+              {section === "providers" ? (
+                <SettingsCard label={t("settings.section.providers")}>
+                  <div className="border-b border-line py-3">
+                    <ProviderCatalog />
+                  </div>
+                  <SettingNote
+                    description={t("settings.providers.keyringNote")}
+                  />
+                </SettingsCard>
+              ) : null}
+
+              {section === "agent" ? (
+                <>
+                  <SettingsCard label={t("settings.agent.workspace")}>
+                    <div className="flex flex-wrap items-start justify-between gap-4 border-b border-line py-3.5 last:border-b-0">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[12.5px] text-ink">
+                          {t("settings.agent.folder")}
+                        </div>
+                        <div
+                          title={workspaceRoot ?? undefined}
+                          className="mt-1 truncate rounded-md border border-line bg-surface-2 px-2 py-1 font-mono text-[11px] text-ink-2"
+                        >
+                          {workspaceRoot ?? t("settings.agent.folderEmpty")}
+                        </div>
+                        <div className="mt-1.5 text-[11.5px] leading-relaxed text-ink-3">
+                          {t("settings.agent.folderDesc")}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={workspaceBusy}
+                          onClick={() => void chooseWorkspace(false)}
+                          className={cn(
+                            ACTION_BUTTON,
+                            "inline-flex items-center gap-1.5",
+                          )}
+                        >
+                          <FolderOpen size={11} strokeWidth={1.8} />
+                          {t("settings.agent.choose")}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={workspaceBusy || !workspaceRoot}
+                          onClick={() => void chooseWorkspace(true)}
+                          className={cn(
+                            ACTION_BUTTON,
+                            "inline-flex items-center gap-1.5",
+                          )}
+                        >
+                          <X size={11} strokeWidth={1.8} />
+                          {t("settings.agent.clear")}
+                        </button>
+                      </div>
+                    </div>
+                  </SettingsCard>
+
+                  <SettingsCard label={t("settings.agent.tools")}>
+                    {TOOL_ROWS.map((tool) => (
+                      <SettingRow
+                        key={tool.id}
+                        title={t(tool.titleKey)}
+                        description={t(tool.descriptionKey)}
+                      >
+                        <SettingsSwitch
+                          checked={tools[tool.id]}
+                          onChange={() => void toggleTool(tool.id)}
+                          label={t(tool.titleKey)}
+                        />
+                      </SettingRow>
+                    ))}
+                  </SettingsCard>
+
+                  <SettingsCard label={t("settings.agent.safety")}>
+                    <SettingNote
+                      title={t("settings.agent.diffTitle")}
+                      description={t("settings.agent.diffDesc")}
+                    />
+                    <SettingNote
+                      title={t("settings.agent.approvalTitle")}
+                      description={t("settings.agent.approvalDesc")}
+                    />
+                  </SettingsCard>
+                </>
+              ) : null}
+
+              {section === "search" ? (
+                <SettingsCard label={t("settings.section.search")}>
+                  <SettingRow
+                    title={t("settings.searchProvider.title")}
+                    description={t("settings.searchProvider.desc")}
+                  >
+                    <Select
+                      value={webProvider}
+                      options={searchProviderOptions}
+                      onChange={changeProvider}
+                      label={t("settings.searchProvider.label")}
+                      className="w-[178px]"
+                    />
+                  </SettingRow>
+
+                  <SettingRow
+                    title={t("settings.images.title")}
+                    description={t("settings.images.desc")}
+                  >
+                    <SettingsSwitch
+                      checked={settings.webImages ?? true}
+                      onChange={(value) => save({ webImages: value })}
+                      label={t("settings.images.title")}
+                    />
+                  </SettingRow>
+
+                  {webProvider === "searxng" ? (
+                    <div className="border-b border-line py-3 last:border-b-0">
+                      <div className="text-[12.5px] text-ink">
+                        {t("settings.searxng.title")}
+                      </div>
+                      <div className="mt-0.5 text-[11.5px] leading-relaxed text-ink-3">
+                        {t("settings.searxng.desc")}
+                      </div>
+                      <div className="mt-2 flex items-center gap-1.5">
+                        <input
+                          value={searxngUrl}
+                          spellCheck={false}
+                          placeholder="https://searx.example.com"
+                          aria-label={t("settings.searxng.title")}
+                          onChange={(event) => {
+                            setSearxngUrl(event.target.value);
+                            setSearchSaved(false);
+                          }}
+                          className={cn(INPUT_CLASS, "min-w-0 flex-1")}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void saveSearch()}
+                          className={ACTION_BUTTON}
+                        >
+                          {searchSaved ? t("common.saved") : t("common.save")}
+                        </button>
+                      </div>
+                      {searchError ? (
+                        <p className="mt-1.5 text-[11px] text-[#F87171]">
+                          {searchError}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </SettingsCard>
+              ) : null}
+
+              {section === "mcp" ? (
+                <SettingsCard>
+                  <div className="py-1 pb-3">
+                    <McpSettings />
+                  </div>
+                </SettingsCard>
+              ) : null}
+
+              {section === "about" ? (
+                <SettingsCard>
+                  <SettingValueRow
+                    label={t("common.version")}
+                    value={info?.version ?? APP_VERSION}
+                  />
+                  <SettingValueRow
+                    label={t("settings.about.platform")}
+                    value={info?.platform ?? "—"}
+                  />
+                  <SettingValueRow
+                    label={t("settings.about.tauri")}
+                    value={info?.tauriVersion ?? "—"}
+                  />
+                  <SettingValueRow
+                    label={t("settings.about.buildInfo")}
+                    value={buildLabel}
+                  />
+                  <SettingRow
+                    title={t("settings.about.releases")}
+                    description={t("settings.about.releasesDesc")}
+                  >
+                    <a
+                      href="https://github.com/pokojovtemnote-rgb/toku/releases"
+                      target="_blank"
+                      rel="noreferrer"
+                      className={cn(
+                        ACTION_BUTTON,
+                        "inline-flex items-center gap-1.5",
+                      )}
+                    >
+                      {t("settings.about.releasesAction")}
+                      <ExternalLink size={11} strokeWidth={1.8} />
+                    </a>
+                  </SettingRow>
+                </SettingsCard>
               ) : null}
             </div>
-          ) : null}
-        </Section>
-
-        <Section title={t("settings.section.providers")}>
-          <ProviderCatalog />
-        </Section>
-
-        <Section title={t("settings.section.mcp")}>
-          <McpSettings />
-        </Section>
-
-        <Section title={t("settings.section.hf")}>
-          <div className="border-b border-line py-3">
-            <div className="flex items-center justify-between gap-6">
-              <div className="min-w-0">
-                <div className="text-[12.5px] text-ink">
-                  {t("settings.hf.title")}
-                </div>
-                <div className="mt-0.5 text-[11.5px] leading-relaxed text-ink-3">
-                  {t("settings.hf.desc")}
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <input
-                  type="password"
-                  value={token}
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder={
-                    tokenSaved
-                      ? t("settings.hf.savedPlaceholder")
-                      : "hf_…"
-                  }
-                  aria-label={t("settings.hf.aria")}
-                  onChange={(event) => setToken(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      void saveToken();
-                    }
-                  }}
-                  className="h-7 w-[176px] rounded border border-line bg-surface-2 px-2 font-mono text-[11px] text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none focus-visible:ring-1 focus-visible:ring-accent/35"
-                />
-                <button
-                  type="button"
-                  onClick={() => void saveToken()}
-                  className="h-7 rounded border border-line px-2 text-[11px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink"
-                >
-                  {t("common.save")}
-                </button>
-                {tokenSaved ? (
-                  <button
-                    type="button"
-                    onClick={() => void removeToken()}
-                    className="h-7 rounded px-2 text-[11px] text-ink-3 transition-colors hover:bg-surface-3 hover:text-ink"
-                  >
-                    {t("common.delete")}
-                  </button>
-                ) : null}
-              </div>
-            </div>
-            {tokenError ? (
-              <p className="mt-1.5 text-[11px] text-[#F87171]">{tokenError}</p>
-            ) : null}
-          </div>
-        </Section>
-
-        <Section title={t("settings.section.interface")}>
-          <Row
-            title={t("settings.uiScale.title")}
-            description={t("settings.uiScale.desc")}
-          >
-            <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface-1 p-0.5">
-              {scaleOptions.map((option) => {
-                const active = (settings.uiScale ?? "normal") === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => save({ uiScale: option.value })}
-                    aria-pressed={active}
-                    className={cn(
-                      "relative h-6 rounded px-2 text-[11px] transition-colors",
-                      active ? "text-ink" : "text-ink-3 hover:text-ink-2",
-                    )}
-                  >
-                    {active ? (
-                      <motion.span
-                        layoutId="settings-scale"
-                        transition={spring}
-                        className="absolute inset-0 rounded bg-surface-3"
-                      />
-                    ) : null}
-                    <span className="relative">{option.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </Row>
-        </Section>
-
-        <Section title={t("settings.section.onboarding")}>
-          <Row
-            title={t("settings.onboarding.title")}
-            description={t("settings.onboarding.desc")}
-          >
-            <button
-              type="button"
-              onClick={() => save({ onboardingCompleted: false })}
-              className="h-7 rounded border border-line px-2.5 text-[11.5px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink"
-            >
-              {t("settings.onboarding.show")}
-            </button>
-          </Row>
-        </Section>
-
-        <Section title={t("settings.section.hardware")}>
-          <HardwarePanel report={hardware} />
-        </Section>
-
-        <Section title={t("settings.section.engine")}>
-          <EnginePanel />
-        </Section>
-
-        <Section title={t("settings.section.about")}>
-          <div className="flex items-center justify-between gap-6 border-b border-line py-3">
-            <span className="text-[12.5px] text-ink">{t("common.version")}</span>
-            <span className="font-mono text-[11.5px] text-ink-2">
-              {info?.version ?? APP_VERSION}
-            </span>
-          </div>
-          <div className="flex items-center justify-between gap-6 border-b border-line py-3">
-            <span className="text-[12.5px] text-ink">
-              {t("settings.about.platform")}
-            </span>
-            <span className="font-mono text-[11.5px] text-ink-2">
-              {info?.platform ?? "—"}
-            </span>
-          </div>
-          <div className="flex items-center justify-between gap-6 border-b border-line py-3">
-            <span className="text-[12.5px] text-ink">Tauri</span>
-            <span className="font-mono text-[11.5px] text-ink-2">
-              {info?.tauriVersion ?? "—"}
-            </span>
-          </div>
-        </Section>
+          </motion.div>
+        </AnimatePresence>
       </div>
     </div>
   );

@@ -595,10 +595,27 @@ async fn stream_steps(
                 ),
                 Err(error) => ("error", json!({"code":error.code,"message":error.message})),
             };
-            const RESULT_LIMIT: usize = 128 * 1024;
+            const RESULT_LIMIT: usize = 16 * 1024;
+            let display = result.as_object_mut().and_then(|object| {
+                let has_images = object
+                    .get("images")
+                    .and_then(Value::as_array)
+                    .is_some_and(|images| !images.is_empty());
+                if has_images {
+                    object
+                        .remove("images")
+                        .map(|images| json!({"images": images}))
+                } else {
+                    None
+                }
+            });
             if result.to_string().len() > RESULT_LIMIT {
-                result =
-                    json!({"truncated":true,"message":"The tool result exceeded the output limit"});
+                let text = result.to_string();
+                result = json!({
+                    "truncated": true,
+                    "message": "The tool result was truncated to fit the context window",
+                    "preview": crate::tools::files::bound(&text, 12 * 1024),
+                });
             }
             let content = json!({"status":status,"result":result}).to_string();
             send(ChatEvent::ToolResult {
@@ -606,6 +623,7 @@ async fn stream_steps(
                 call_id,
                 name: call.name,
                 result,
+                display,
                 status,
                 duration_ms: started.elapsed().as_millis() as u64,
             });

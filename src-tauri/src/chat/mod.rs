@@ -195,6 +195,8 @@ pub(crate) enum ChatEvent {
         call_id: String,
         name: String,
         result: serde_json::Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        display: Option<serde_json::Value>,
         status: &'static str,
         duration_ms: u64,
     },

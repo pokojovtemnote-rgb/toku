@@ -302,8 +302,15 @@ impl Session {
                 else {
                     continue;
                 };
-                let schema = &tool["inputSchema"];
-                if schema["type"] != "object" || schema.to_string().len() > 8192 {
+                let declared = &tool["inputSchema"];
+                let schema = if declared.is_object()
+                    && declared.get("type").map_or(true, |kind| kind == "object")
+                {
+                    declared.clone()
+                } else {
+                    json!({"type": "object", "properties": {}})
+                };
+                if schema.to_string().len() > 8192 {
                     continue;
                 }
                 if parsed.len() >= 256 {

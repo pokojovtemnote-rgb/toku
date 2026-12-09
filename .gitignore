@@ -48,3 +48,6 @@ npm-debug.log*
 tmp_renders/
 .superpowers/
 scripts/out/
+
+# Playwright tool artifacts
+.playwright-mcp/

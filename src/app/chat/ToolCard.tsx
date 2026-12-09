@@ -6,6 +6,7 @@ import { useT } from "@/i18n";
 import type { ChatKey } from "@/i18n/chat";
 import { cn } from "@/lib/cn";
 import { useUi, type ToolStep } from "@/store/ui";
+import { WebImages } from "./WebImages";
 
 const LABELS: Record<string, ChatKey> = {
   fs_list: "chat.tool.fsList",
@@ -194,6 +195,7 @@ export function ToolCard({ step }: { step: ToolStep }) {
                 {query || "—"}
               </span>
             </div>
+                {step.name === "web_search" ? <WebImages result={step.display ?? step.result} /> : null}
                 {step.name === "web_search" ? <Sources result={step.result} /> : null}
             <details className="group rounded border border-line bg-surface-1">
               <summary className="flex cursor-pointer items-center gap-1 px-2 py-1 text-[11px] text-ink-3">

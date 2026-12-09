@@ -12,7 +12,7 @@ use crate::error::{AppError, AppResult};
 
 const FILE_LIMIT: u64 = 512 * 1024;
 const EDIT_LIMIT: usize = 64 * 1024;
-const OUTPUT_LIMIT: usize = 24 * 1024;
+const OUTPUT_LIMIT: usize = 16 * 1024;
 
 pub(super) fn err(message: &str) -> AppError {
     AppError::new("workspace_path", message, false)
@@ -264,7 +264,10 @@ impl Workspace {
         }
         let diff = similar::TextDiff::configure()
             .deadline(Instant::now() + Duration::from_millis(150))
-            .diff_lines(before.as_str(), contents)
+            .diff_lines(
+                before.replace("\r\n", "\n").as_str(),
+                contents.replace("\r\n", "\n").as_str(),
+            )
             .unified_diff()
             .header(&format!("a/{path}"), &format!("b/{path}"))
             .to_string();
@@ -320,7 +323,7 @@ fn text(dir: &Dir, name: &str) -> AppResult<String> {
     read_text(&open_text(dir, name)?)
 }
 
-pub(super) fn bound(text: &str, mut limit: usize) -> &str {
+pub(crate) fn bound(text: &str, mut limit: usize) -> &str {
     limit = limit.min(text.len());
     while !text.is_char_boundary(limit) {
         limit -= 1;

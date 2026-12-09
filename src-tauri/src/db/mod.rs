@@ -30,6 +30,7 @@ pub struct Settings {
     pub onboarding_completed: bool,
     pub ui_scale: String,
     pub language: Option<String>,
+    pub web_images: bool,
 }
 
 impl Default for Settings {
@@ -45,6 +46,7 @@ impl Default for Settings {
             onboarding_completed: false,
             ui_scale: "normal".into(),
             language: None,
+            web_images: true,
         }
     }
 }

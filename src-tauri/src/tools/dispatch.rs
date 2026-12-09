@@ -17,6 +17,7 @@ pub(crate) struct Dispatch<'a> {
     secrets: &'a dyn SecretStore,
     workspace: Option<String>,
     search_base: Option<String>,
+    web_images: bool,
     tools: BTreeMap<String, Definition>,
 }
 
@@ -49,6 +50,11 @@ impl<'a> Dispatch<'a> {
                 db.tool_setting("searxng")?
             } else {
                 None
+            },
+            web_images: if toggles.web {
+                db.load_settings()?.web_images
+            } else {
+                false
             },
             tools: BTreeMap::new(),
         };
@@ -223,11 +229,25 @@ impl<'a> Dispatch<'a> {
             let result = session.call(tool, args).await;
             session.close().await;
             let result = result?;
-            return if result["isError"] == true {
-                Err(error("The MCP tool reported an error"))
-            } else {
-                Ok(Some(result))
-            };
+            if result["isError"] == true {
+                let text = result["content"]
+                    .as_array()
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(|item| item["text"].as_str())
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    })
+                    .filter(|text| !text.trim().is_empty())
+                    .unwrap_or_else(|| "The MCP tool reported an error".into());
+                return Err(AppError::new(
+                    "mcp_tool_error",
+                    super::files::bound(&text, 4096),
+                    true,
+                ));
+            }
+            return Ok(Some(result));
         }
         let value = match name {
             "fs_list" => self
@@ -280,7 +300,12 @@ impl<'a> Dispatch<'a> {
                 serialize(result)?
             }
             "web_search" => {
-                web::search(string(args, "query")?, self.search_base.as_deref()).await?
+                web::search(
+                    string(args, "query")?,
+                    self.search_base.as_deref(),
+                    self.web_images,
+                )
+                .await?
             }
             "web_fetch" => serialize(web::fetch(string(args, "url")?).await?)?,
             _ => return Err(error("Unknown tool")),

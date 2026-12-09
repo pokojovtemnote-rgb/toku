@@ -30,10 +30,7 @@ pub fn workspace_set(
 
 #[tauri::command]
 pub fn fs_rollback_edit(edit_id: String, state: State<'_, AppState>) -> AppResult<()> {
-    let workspace = state.db.tool_setting("workspace")?;
-    state
-        .tools
-        .rollback(&edit_id, workspace.as_deref().map(Path::new))
+    state.tools.rollback(&edit_id)
 }
 
 #[tauri::command]

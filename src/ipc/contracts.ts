@@ -135,6 +135,7 @@ export interface Settings {
   onboardingCompleted: boolean;
   uiScale: UiScale;
   language: "en" | "ru" | null;
+  webImages: boolean;
 }
 
 export interface AppErrorPayload {
@@ -153,6 +154,7 @@ export const DEFAULT_SETTINGS: Settings = {
   onboardingCompleted: false,
   uiScale: "normal",
   language: null,
+  webImages: true,
 };
 
 export type FitStatus =
@@ -436,6 +438,7 @@ export type ToolEvent =
   | (ToolEventBase & {
       type: "toolResult";
       result: unknown;
+      display?: unknown;
       status: Exclude<ToolStatus, "running" | "waiting" | "rolledBack">;
       durationMs: number;
     });
