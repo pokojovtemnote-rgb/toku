@@ -470,7 +470,12 @@ async fn both_provider_loops_send_native_results_and_persist_final_answer() {
                 );
             }
         });
-        let dir = tempfile::tempdir().unwrap();
+        let base =
+            std::fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir());
+        let dir = tempfile::Builder::new()
+            .prefix("toku-test-")
+            .tempdir_in(base)
+            .unwrap();
         std::fs::write(dir.path().join("sample.txt"), "local fixture").unwrap();
         let db = Db::open(std::path::Path::new(":memory:")).unwrap();
         db.set_tool_setting("workspace", dir.path().to_str())

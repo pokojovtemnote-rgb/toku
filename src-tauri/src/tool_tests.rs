@@ -3,6 +3,16 @@ use std::fs;
 use serde_json::json;
 
 use crate::tools::{files::Workspace, web};
+/// Tempdirs live under the real temp root: on CI the short Windows path
+/// (`RUNNER~1`) and the macOS `/var` symlink both fail the workspace
+/// validator, so resolve the root before creating the directory.
+fn tempdir() -> tempfile::TempDir {
+    let base = std::fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir());
+    tempfile::Builder::new()
+        .prefix("toku-test-")
+        .tempdir_in(base)
+        .unwrap()
+}
 
 #[tokio::test]
 async fn edit_dispatch_requires_approval_and_can_roll_back_by_event_edit_id() {
@@ -11,7 +21,7 @@ async fn edit_dispatch_requires_approval_and_can_roll_back_by_event_edit_id() {
     use crate::secrets::MemorySecrets;
     use crate::tools::{dispatch::Dispatch, Approval, Toggles, ToolState};
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempdir();
     let path = dir.path().join("sample.txt");
     fs::write(&path, "before\n").unwrap();
     let db = Db::open(std::path::Path::new(":memory:")).unwrap();
@@ -141,7 +151,7 @@ async fn mcp_dispatch_never_connects_for_a_denied_or_unapproved_call() {
 
 #[test]
 fn workspace_rejects_parent_git_and_external_links() {
-    let parent = tempfile::tempdir().unwrap();
+    let parent = tempdir();
     let root = parent.path().join("workspace");
     fs::create_dir(&root).unwrap();
     fs::create_dir(root.join(".git")).unwrap();
@@ -175,7 +185,7 @@ fn workspace_rejects_parent_git_and_external_links() {
 
 #[test]
 fn proposed_edit_does_not_replace_a_different_file_with_identical_contents() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempdir();
     let path = dir.path().join("sample.txt");
     fs::write(&path, "before\n").unwrap();
     let workspace = Workspace::open(dir.path()).unwrap();
@@ -188,7 +198,7 @@ fn proposed_edit_does_not_replace_a_different_file_with_identical_contents() {
 
 #[test]
 fn proposed_edit_is_inert_then_applies_and_rolls_back_with_conflict_checks() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempdir();
     let path = dir.path().join("sample.txt");
     fs::write(&path, "before\n").unwrap();
     let workspace = Workspace::open(dir.path()).unwrap();
@@ -233,7 +243,7 @@ async fn terminal_requires_a_bound_one_use_decision_and_runs_only_the_final_comm
 
     let runtime = ChatRuntime::default();
     let job = runtime.start("stream", "main").unwrap();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempdir();
     let output = dir.path().join("approved.txt");
     let request = terminal::Proposal::new(dir.path(), "echo original > original.txt").unwrap();
     let waiting = request.execute(&job, "call", |_| {
