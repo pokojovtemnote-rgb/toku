@@ -4,7 +4,6 @@ import { AlertCircle, Check, Copy, FileText, Pencil, RefreshCw, X } from "lucide
 import { CompanionSlot } from "@/components/CompanionSlot";
 import { useT } from "@/i18n";
 import type { ChatMessage } from "@/ipc/contracts";
-import { cn } from "@/lib/cn";
 import { useUi, type ToolStep } from "@/store/ui";
 import { Composer } from "./Composer";
 import { EmptyState } from "./EmptyState";
@@ -315,10 +314,10 @@ export function ChatView() {
   const chatError = useUi((s) => s.chatError);
   const regenerate = useUi((s) => s.regenerate);
   const editMessage = useUi((s) => s.editMessage);
-  const abortChat = useUi((s) => s.abortChat);
   const dismissChatError = useUi((s) => s.dismissChatError);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
+  const countRef = useRef(0);
   const dragDepth = useRef(0);
   const [dragging, setDragging] = useState(false);
   const t = useT();
@@ -363,9 +362,17 @@ export function ChatView() {
   }, []);
 
   useEffect(() => {
+    const grew = messages.length > countRef.current;
+    countRef.current = messages.length;
+    // A new message always wins: jump to it even if the user had scrolled up.
+    if (grew) stickRef.current = true;
     if (!stickRef.current) return;
     const node = scrollRef.current;
-    if (node) node.scrollTop = node.scrollHeight;
+    if (!node) return;
+    node.scrollTo({
+      top: node.scrollHeight,
+      behavior: grew ? "auto" : "smooth",
+    });
   }, [messages, steps, streaming?.chars]);
 
   const lastAssistantId = [...messages]
@@ -443,20 +450,10 @@ export function ChatView() {
           <div className="shrink-0 px-6 pb-5">
             <div className="mx-auto max-w-[760px]">
               {streaming ? (
-                <div className="mb-2 flex items-center justify-between px-0.5">
-                  <span className="text-[10.5px] text-ink-3">
+                <div className="mb-2 px-0.5">
+                  <span role="status" className="text-[10.5px] text-ink-3">
                     {streamLabel}
                   </span>
-                  <button
-                    type="button"
-                    onClick={abortChat}
-                    className={cn(
-                      "flex h-6 items-center gap-1.5 rounded border border-line px-2 text-[10.5px]",
-                      "text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink",
-                    )}
-                  >
-                    {t("chat.stop")}
-                  </button>
                 </div>
               ) : null}
               <Composer />

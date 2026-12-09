@@ -140,6 +140,11 @@ export function ToolCard({ step }: { step: ToolStep }) {
     : step.name.startsWith("terminal_") ? SquareTerminal
     : step.name.startsWith("fs_") ? FileDiff : Plug;
   const hasResult = step.result != null;
+  const web = step.name.startsWith("web_");
+  const query =
+    web && object(step.arguments) && typeof object(step.arguments)?.query === "string"
+      ? String(object(step.arguments)?.query)
+      : "";
   const labelKey = LABELS[step.name];
 
   const act = async (action: () => Promise<void>) => {
@@ -181,10 +186,33 @@ export function ToolCard({ step }: { step: ToolStep }) {
         ) : null}
       </header>
       <div className="space-y-2 px-2.5 pb-2.5">
-        {terminal ? (
+        {web ? (
+          <div className="space-y-1.5" data-web-card>
+            <div className="flex min-w-0 items-center gap-2 text-[11px]">
+              <span className="shrink-0 text-ink-3">{t("chat.arguments")}:</span>
+              <span className="min-w-0 truncate font-mono text-[11px] text-ink-2">
+                {query || "—"}
+              </span>
+            </div>
+                {step.name === "web_search" ? <Sources result={step.result} /> : null}
+            <details className="group rounded border border-line bg-surface-1">
+              <summary className="flex cursor-pointer items-center gap-1 px-2 py-1 text-[11px] text-ink-3">
+                <ChevronRight size={12} className="group-open:rotate-90" />
+                {t("chat.details")}
+              </summary>
+              <div className="space-y-2 border-t border-line p-2">
+                {step.arguments != null ? (
+                  <pre className={CODE}>{text(step.arguments)}</pre>
+                ) : null}
+                {hasResult ? <pre className={CODE}>{text(step.result)}</pre> : null}
+              </div>
+            </details>
+          </div>
+        ) : null}
+        {!web && terminal ? (
           <div className="space-y-1.5">
             <div className="break-all font-mono text-[11px] text-ink-3">{terminal.cwd}</div>
-            {pending ? (
+            {!web && pending ? (
               <textarea
                 aria-label={t("chat.terminalCommand")}
                 spellCheck={false}
@@ -201,18 +229,18 @@ export function ToolCard({ step }: { step: ToolStep }) {
             </p>
           </div>
         ) : null}
-        {edit ? (
+        {!web && edit ? (
           <details className="group" open>
             <summary className="mb-1.5 cursor-pointer break-all font-mono text-[11px] text-ink-2">{edit.path}</summary>
             <Diff diff={edit.diff} />
           </details>
         ) : null}
-        {mcp ? (
+        {!web && mcp ? (
           <p className="rounded border border-line bg-surface-1 px-2.5 py-1.5 font-mono text-[11px] text-ink-2">
             {mcp.server} <span className="text-ink-3">·</span> {mcp.tool}
           </p>
         ) : null}
-        {step.arguments != null && !terminal && !edit ? (
+        {!web && step.arguments != null && !terminal && !edit ? (
           <details className="group">
             <summary className="flex cursor-pointer items-center gap-1 text-[11px] text-ink-3">
               <ChevronRight size={12} className="group-open:rotate-90" /> {t("chat.arguments")}
@@ -220,7 +248,7 @@ export function ToolCard({ step }: { step: ToolStep }) {
             <pre className={cn(CODE, "mt-1")}>{text(step.arguments)}</pre>
           </details>
         ) : null}
-        {pending ? (
+        {!web && pending ? (
           <div className="flex flex-wrap gap-1.5">
             <button type="button" className={cn(ACTION, dangerous ? "border-red-500/50 text-red-300" : "border-accent/40 bg-accent/15 text-ink")}
               disabled={busy || (terminal !== null && !command.trim())}
@@ -232,7 +260,7 @@ export function ToolCard({ step }: { step: ToolStep }) {
             </button>
           </div>
         ) : null}
-        {edit && step.status === "success" ? (
+        {!web && edit && step.status === "success" ? (
           <button type="button" className={cn(ACTION, "text-ink-2")} disabled={busy} onClick={(event) => {
             if (!event.isTrusted) return;
             void act(async () => {
@@ -243,8 +271,7 @@ export function ToolCard({ step }: { step: ToolStep }) {
             {t("chat.rollback")}
           </button>
         ) : null}
-        {step.name === "web_search" ? <Sources result={step.result} /> : null}
-        {hasResult ? (
+        {!web && hasResult ? (
           <details>
             <summary className="cursor-pointer text-[11px] text-ink-3">
               {terminal ? t("chat.commandOutput") : t("chat.result")}

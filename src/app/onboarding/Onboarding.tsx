@@ -5,6 +5,7 @@ import { ArrowRight, FolderOpen, Loader2 } from "lucide-react";
 import { CompanionSlot } from "@/components/CompanionSlot";
 import { ipc, isTauri, toAppError } from "@/ipc/client";
 import type {
+  DownloadProgress,
   EngineSpecView,
   RecommendedModel,
 } from "@/ipc/contracts";
@@ -47,12 +48,16 @@ export function Onboarding() {
   const setModels = useUi((state) => state.setModels);
   const setSelectedModel = useUi((state) => state.setSelectedModel);
   const selectedModelId = useUi((state) => state.selectedModelId);
+  const modelDownload = useUi((state) => state.modelDownload) as DownloadProgress | null;
+  const setModelDownload = useUi((state) => state.setModelDownload);
+  const setDownloadRequest = useUi((state) => state.setDownloadRequest);
+  const setDownloadPaused = useUi((state) => state.setDownloadPaused);
+  const downloadRequest = useUi((state) => state.downloadRequest);
 
   const [step, setStep] = useState(0);
   const [introDone, setIntroDone] = useState(false);
   const [recommended, setRecommended] = useState<RecommendedModel[]>([]);
   const [installing, setInstalling] = useState(false);
-  const [modelDownload, setModelDownload] = useState<{ repo: string; percent: number } | null>(null);
   const [hardwareError, setHardwareError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const t = useT();
@@ -160,7 +165,7 @@ export function Onboarding() {
       return;
     }
 
-    setModelDownload({ repo: item.repo, percent: 0 });
+    setDownloadPaused(false);
     try {
       const files = await ipc.hfRepoFiles(item.repo);
       const group = quantGroups(files).find((candidate) => candidate.key === item.quantId);
@@ -170,21 +175,38 @@ export function Onboarding() {
         throw new Error(t("onboarding.incompleteQuant"));
       }
 
-      const model = await ipc.downloadModel({
+      const request = {
         repo: item.repo,
         files: group.files.map((file) => file.filename),
         mmproj: item.mmprojId,
         modelName: item.name,
-      }, ({ percent }) => {
-        setModelDownload({ repo: item.repo, percent: Math.min(100, Math.max(0, percent)) });
-      });
+      };
+      setDownloadRequest(request);
+      const model = await ipc.downloadModel(request, setModelDownload);
+      setModelDownload(null);
+      setDownloadRequest(null);
       setModels(await ipc.modelsList());
       setSelectedModel(model.id);
     } catch (cause) {
-      setError(toAppError(cause).message);
-    } finally {
-      setModelDownload(null);
+      const failure = toAppError(cause);
+      if (failure.code === "download_paused") {
+        setDownloadPaused(true);
+      } else {
+        setDownloadPaused(false);
+        setModelDownload(null);
+        setDownloadRequest(null);
+        if (failure.code !== "download_cancelled") setError(failure.message);
+      }
     }
+  };
+
+  const cancelDownload = async () => {
+    if (modelDownload) {
+      await ipc.downloadCancel(modelDownload.downloadId).catch(() => undefined);
+    }
+    setModelDownload(null);
+    setDownloadRequest(null);
+    setDownloadPaused(false);
   };
 
   const gpu = hardware?.gpus[0] ?? null;
@@ -384,6 +406,7 @@ export function Onboarding() {
                     const installed = models.find((model) => model.sourceRepo === item.repo);
                     const active = installed?.id === selectedModelId;
                     const progress = modelDownload?.repo === item.repo ? modelDownload : null;
+                    const percent = progress ? Math.min(100, Math.max(0, progress.percent)) : 0;
                     return (
                       <button
                         key={item.repo}
@@ -414,14 +437,14 @@ export function Onboarding() {
                               data-onboarding-progress
                               role="progressbar"
                               aria-label={t("onboarding.downloading", { name: item.name })}
-                              aria-valuenow={Math.round(progress.percent)}
+                              aria-valuenow={Math.round(percent)}
                               className="mt-1.5 block text-[10px] text-ink-2"
                             >
-                              {Math.round(progress.percent)}%
+                              {Math.round(percent)}%
                               <span className="mt-0.5 block h-[2px] overflow-hidden bg-surface-3">
                                 <span
                                   className="block h-full origin-left bg-accent-hover transition-transform duration-150 ease-linear"
-                                  style={{ transform: `scaleX(${progress.percent / 100})` }}
+                                  style={{ transform: `scaleX(${percent / 100})` }}
                                 />
                               </span>
                             </span>
@@ -431,6 +454,25 @@ export function Onboarding() {
                     );
                   })}
                 </div>
+
+                {modelDownload ? (
+                  <div className="mt-3 flex items-center justify-between gap-3 rounded border border-line bg-surface-1 px-3 py-2">
+                    <span className="min-w-0 truncate text-[11px] text-ink-2">
+                      {t("onboarding.downloading", {
+                        name: downloadRequest?.modelName ?? modelDownload.repo,
+                      })}{" "}
+                      · {Math.round(modelDownload.percent)}%
+                    </span>
+                    <button
+                      type="button"
+                      data-onboarding-cancel
+                      onClick={() => void cancelDownload()}
+                      className="h-7 shrink-0 rounded border border-line px-2.5 text-[11px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink"
+                    >
+                      {t("common.cancel")}
+                    </button>
+                  </div>
+                ) : null}
 
                 <div className="mt-4 flex items-center justify-between gap-3">
                   <button

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { open } from "@tauri-apps/plugin-dialog";
-import { ChevronDown, Search } from "lucide-react";
+import { ChevronDown, Eye, Search } from "lucide-react";
 import { displayName, formatBytes } from "@/app/models/format";
 import { ModelBrandIcon } from "@/app/models/ModelBrandIcon";
 import { presetById } from "@/app/providers/presets";
@@ -112,6 +112,9 @@ export function ModelSelector() {
 
   const start = async (id: string) => {
     if (busy) return;
+    // The picker closes as soon as the model is chosen; the header shows the
+    // engine state while it loads.
+    setExpanded(false);
     const actual = await ipc.engineStatus().catch(() => null);
     const status = actual ?? useUi.getState().engineStatus;
     if (actual) setEngineStatus(actual);
@@ -317,12 +320,19 @@ export function ModelSelector() {
                         </span>
                       </span>
                       {model.mmprojPath ? (
-                        <span className="rounded border border-line px-1 text-[9px] text-ink-2">
-                          {t("shell.vision")}
+                        <span
+                          className="grid h-4 w-4 shrink-0 place-items-center rounded border border-line text-ink-2"
+                          title={t("shell.vision")}
+                          aria-label={t("shell.vision")}
+                        >
+                          <Eye size={9} strokeWidth={2} />
                         </span>
                       ) : null}
                       {starting ? (
-                        <span role="status" className="text-[10.5px] text-ink-2">
+                        <span
+                          role="status"
+                          className="shrink-0 whitespace-nowrap text-[10.5px] text-ink-2"
+                        >
                           {t("shell.starting")}
                         </span>
                       ) : null}
@@ -389,8 +399,12 @@ export function ModelSelector() {
                             {modelId}
                           </span>
                           {profile.supportsVision ? (
-                            <span className="shrink-0 rounded border border-line px-1 text-[9px] text-ink-3">
-                              {t("shell.vision")}
+                            <span
+                              className="grid h-4 w-4 shrink-0 place-items-center rounded border border-line text-ink-3"
+                              title={t("shell.vision")}
+                              aria-label={t("shell.vision")}
+                            >
+                              <Eye size={9} strokeWidth={2} />
                             </span>
                           ) : null}
                         </button>

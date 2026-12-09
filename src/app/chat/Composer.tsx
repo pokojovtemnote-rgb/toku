@@ -352,7 +352,14 @@ export function Composer() {
             <span className="mx-1 h-3 w-px bg-line" />
             <button
               type="button"
-              onClick={() => fileRef.current?.click()}
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                const input = fileRef.current;
+                if (!input) return;
+                input.value = "";
+                input.click();
+              }}
               title={t("chat.attachFileTitle")}
               aria-label={t("chat.attachFile")}
               className="grid h-6 w-6 place-items-center rounded text-ink-3 transition-colors hover:bg-surface-3 hover:text-ink"

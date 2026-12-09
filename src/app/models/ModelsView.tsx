@@ -440,7 +440,7 @@ export function ModelsView() {
           ) : null}
         </div>
 
-        <RecommendedStrip />
+        {query.trim() ? null : <RecommendedStrip />}
 
         <div className="mt-3 min-h-0 flex-1 overflow-y-auto">
           {filter !== "installed" && query.trim().length < 2 ? (

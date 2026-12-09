@@ -43,7 +43,7 @@ export type OnboardingKey = keyof typeof enOnboarding;
 export const ruOnboarding: Record<OnboardingKey, string> = {
   "onboarding.welcome": "Добро пожаловать в Toku",
   "onboarding.status.fitsVram": "влезает в VRAM",
-  "onboarding.status.moeOffload": "MoE-оффлоад",
+  "onboarding.status.moeOffload": "MoE в RAM",
   "onboarding.status.partialRam": "часть в RAM",
   "onboarding.status.tooLarge": "нужно больше памяти",
   "onboarding.skip": "Пропустить",

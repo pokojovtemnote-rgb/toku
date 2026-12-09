@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AlertCircle, Pause, X } from "lucide-react";
 import { Select } from "@/components/Select";
 import { useT } from "@/i18n";
+import { localizeBackendNote } from "@/i18n/backend";
 import type { ModelsKey } from "@/i18n/models";
 import { ipc, toAppError } from "@/ipc/client";
 import type {
@@ -317,13 +318,23 @@ export function HfDetail({ repo, summary, onDownloaded }: HfDetailProps) {
                       estimate.status === "too_large"
                         ? "text-[#DC2626]"
                         : estimate.status === "fits_vram"
-                          ? "text-ink-2"
-                          : "text-ink-2",
+                          ? "text-[#34D399]"
+                          : "text-[#FBBF24]",
                     )}
                   >
                     {t(STATUS_KEY[estimate.status])}
                   </span>
                 </div>
+                {estimate.qualityReduced ? (
+                  <div className="mt-1 text-[10px] leading-snug text-[#FBBF24]">
+                    {t("models.reducedQuality")}
+                  </div>
+                ) : null}
+                {assessment?.note ? (
+                  <div className="mt-1 text-[10px] leading-snug text-ink-3">
+                    {localizeBackendNote(assessment.note)}
+                  </div>
+                ) : null}
               </div>
             ) : null}
 

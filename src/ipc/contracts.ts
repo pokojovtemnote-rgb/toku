@@ -169,6 +169,7 @@ export interface QuantEstimate {
   requiredRamBytes: number;
   status: FitStatus;
   recommended: boolean;
+  qualityReduced: boolean;
 }
 
 export interface MmprojEstimate {

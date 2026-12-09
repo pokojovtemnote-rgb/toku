@@ -9,11 +9,22 @@ use crate::db::Settings;
 use crate::download::{failed, paths::relative_parts};
 use crate::error::{AppError, AppResult};
 use crate::gguf::quantization_from_name;
-use crate::hardware::{select_gpu, HardwareReport};
+use crate::hardware::{select_gpu, HardwareReport, MemoryKind};
 use crate::models::{is_gguf, split_name};
-use crate::tuner::memory::{gpu_budget, ram_budget, GIB};
+use crate::tuner::memory::gpu_budget;
 
 const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Runtime buffers and KV cache that llama.cpp needs on top of the weights.
+/// The catalog only knows the file size; the tuner refines this once the GGUF
+/// metadata is available.
+const RUNTIME_OVERHEAD: u64 = 512 << 20;
+/// Memory kept for the OS, the compositor and the app itself.
+const OS_RAM_RESERVE: u64 = 4 * crate::tuner::memory::GIB;
+/// Quantizations at or above this rank are acceptable defaults.
+const QUALITY_FLOOR: u8 = 45;
+/// Lower bound of the Q4 family; anything below it is a degraded fallback.
+const QUALITY_MIN: u8 = 40;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -65,6 +76,9 @@ pub struct QuantEstimate {
     pub required_ram_bytes: u64,
     pub status: FitStatus,
     pub recommended: bool,
+    /// True when the pick had to fall back to a sub-Q4 quantization because
+    /// nothing better fits the machine.
+    pub quality_reduced: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -135,12 +149,6 @@ struct Repo {
     tags: Vec<String>,
     #[serde(default)]
     siblings: Vec<Sibling>,
-    gguf: Option<RepoGguf>,
-}
-
-#[derive(Deserialize)]
-struct RepoGguf {
-    context_length: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -302,13 +310,144 @@ fn percent(bytes: u64, percent: u64) -> u64 {
     (u128::from(bytes) * u128::from(percent) / 100).min(u128::from(u64::MAX)) as u64
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct RepoConfig {
+    #[serde(default)]
+    num_experts: Option<u32>,
+    #[serde(default)]
+    num_local_experts: Option<u32>,
+    #[serde(default)]
+    n_routed_experts: Option<u32>,
+    #[serde(default)]
+    num_experts_per_tok: Option<u32>,
+    #[serde(default)]
+    model_type: Option<String>,
+    #[serde(default)]
+    architectures: Option<Vec<String>>,
+    #[serde(default)]
+    text_config: Option<Box<RepoConfig>>,
+}
+
+impl RepoConfig {
+    fn is_moe(&self) -> bool {
+        let routed = [
+            self.num_experts,
+            self.num_local_experts,
+            self.n_routed_experts,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|count| count > 1);
+        let per_token = self.num_experts_per_tok.is_some_and(|count| count > 1);
+        let architecture = self
+            .model_type
+            .as_deref()
+            .into_iter()
+            .chain(self.architectures.iter().flatten().map(String::as_str))
+            .any(|value| {
+                let value = value.to_ascii_lowercase();
+                value.contains("moe") || value.contains("mixtral") || value.contains("deepseekv")
+            });
+        routed
+            || per_token
+            || architecture
+            || self.text_config.as_deref().is_some_and(RepoConfig::is_moe)
+    }
+}
+
+/// MoE detection from the repository name and tags, used before `config.json`
+/// is available (or when the repository has none).
+pub(crate) fn looks_like_moe(repo: &str, tags: &[String]) -> bool {
+    let values = std::iter::once(repo)
+        .chain(tags.iter().map(String::as_str))
+        .map(str::to_ascii_lowercase)
+        .collect::<Vec<_>>();
+    values.iter().any(|value| {
+        if value.contains("distill") {
+            return false;
+        }
+        if ["moe", "mixtral", "expert"]
+            .iter()
+            .any(|marker| value.contains(marker))
+        {
+            return true;
+        }
+        if value.contains("deepseek")
+            && ["-v2", "-v3", "-r1", "v2", "v3"]
+                .iter()
+                .any(|marker| value.contains(marker))
+        {
+            return true;
+        }
+        value
+            .split(|ch: char| !ch.is_ascii_alphanumeric())
+            .any(|token| {
+                let expert_token = token
+                    .strip_prefix('a')
+                    .and_then(|rest| rest.strip_suffix('b'))
+                    .is_some_and(|digits| {
+                        !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+                    });
+                let grouped = token.split_once('x').is_some_and(|(left, right)| {
+                    let experts = right.strip_suffix('b');
+                    !left.is_empty()
+                        && left.bytes().all(|byte| byte.is_ascii_digit())
+                        && experts.is_some_and(|digits| {
+                            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+                        })
+                });
+                expert_token || grouped
+            })
+    })
+}
+
+/// Rough quality tier of a quantization label. Used only to keep the catalog
+/// from offering broken IQ1/IQ2 files when a Q4 fits.
+fn quant_quality(label: &str) -> u8 {
+    let label = label.to_ascii_uppercase();
+    let label = label.strip_prefix("UD-").unwrap_or(&label);
+    if label.starts_with("BF16") || label.starts_with("F16") {
+        80
+    } else if label.starts_with("Q8") {
+        70
+    } else if label.starts_with("Q6") {
+        60
+    } else if label.starts_with("Q5") {
+        50
+    } else if label.starts_with("Q4_K_XL") {
+        47
+    } else if label.starts_with("Q4_K_M") {
+        46
+    } else if label.starts_with("Q4_K_S") {
+        44
+    } else if label.starts_with("Q4_K") {
+        45
+    } else if label.starts_with("Q4") {
+        44
+    } else if label.starts_with("IQ4") {
+        43
+    } else if label.starts_with("Q3") {
+        35
+    } else if label.starts_with("IQ3") {
+        30
+    } else if label.starts_with("Q2") {
+        25
+    } else if label.starts_with("IQ2") {
+        20
+    } else if label.starts_with("IQ1") {
+        10
+    } else {
+        0
+    }
+}
+
 pub(crate) fn assess_repo(
     repo: &str,
     tags: &[String],
     files: &[ModelFile],
     hardware: &HardwareReport,
     settings: &Settings,
-    context_length: Option<u32>,
+    config: Option<&RepoConfig>,
 ) -> RepoAssessment {
     let backend = settings
         .preferred_backend
@@ -316,72 +455,20 @@ pub(crate) fn assess_repo(
         .map(str::to_ascii_lowercase);
     let gpu = select_gpu(hardware, backend.as_deref());
     let vram = gpu.map_or(0, |gpu| percent(gpu_budget(hardware, gpu), 90));
-    let ram = percent(ram_budget(hardware), 85);
-    let moe = std::iter::once(repo)
-        .chain(tags.iter().map(String::as_str))
-        .any(|text| {
-            let text = text.to_ascii_lowercase();
-            ["a3b", "a22b", "moe", "expert"]
-                .iter()
-                .any(|marker| text.contains(marker))
-        });
-    // Keep the fixed full-offload estimate. For the estimated RAM remainder,
-    // apportion half the reserve to KV at the tuner's base context.
-    const VRAM_OVERHEAD: u64 = 512 << 20;
-    let resident_weight = gpu.map_or(0, |gpu| {
-        let total = gpu.total_bytes.unwrap_or(hardware.ram_total_bytes);
-        let (base_ctx, _, _) = crate::tuner::profile(total);
-        let ctx = settings
-            .ctx_limit
-            .unwrap_or(base_ctx)
-            .min(base_ctx)
-            .min(context_length.unwrap_or(base_ctx))
-            .max(128);
-        let runtime_reserve = VRAM_OVERHEAD / 2;
-        let kv_reserve = runtime_reserve * u64::from(ctx) / u64::from(base_ctx);
-        let available = vram.saturating_sub(runtime_reserve + kv_reserve);
-        (u128::from(available) * 100 / 106) as u64
-    });
-    let mut quants = main_quant_groups(files)
-        .into_iter()
-        .map(|group| {
-            let size = group.size_bytes;
-            let required_vram_bytes = percent(size, 106).saturating_add(VRAM_OVERHEAD);
-            let status = if size == 0 {
-                FitStatus::TooLarge
-            } else if required_vram_bytes <= vram {
-                FitStatus::FitsVram
-            } else if size <= ram && moe && vram > 0 {
-                FitStatus::MoeOffload
-            } else if size <= ram {
-                FitStatus::PartialRam
-            } else {
-                FitStatus::TooLarge
-            };
-            QuantEstimate {
-                quant_id: group.key,
-                label: group.label,
-                size_bytes: size,
-                required_vram_bytes,
-                required_ram_bytes: if status == FitStatus::FitsVram {
-                    size.saturating_add(2 * GIB)
-                } else {
-                    size.saturating_sub(resident_weight)
-                },
-                status,
-                recommended: false,
-            }
-        })
-        .collect::<Vec<_>>();
-    quants.sort_by_key(|quant| quant.size_bytes);
-    let recommended_quant_id = quants
-        .iter_mut()
-        .filter(|quant| quant.status != FitStatus::TooLarge)
-        .min_by_key(|quant| (quant.status, quant.size_bytes))
-        .map(|quant| {
-            quant.recommended = true;
-            quant.quant_id.clone()
-        });
+    let unified =
+        gpu.is_some_and(|gpu| matches!(gpu.memory_kind, MemoryKind::Unified | MemoryKind::Shared));
+    // RAM the catalog may promise: total memory minus the OS/desktop reserve.
+    // The live tuner re-plans against the actually available memory once the
+    // GGUF metadata is known, so this estimate stays stable while the user is
+    // still browsing.
+    let pool = hardware.ram_total_bytes.saturating_sub(OS_RAM_RESERVE);
+    let (vram, ram) = if unified {
+        let vram = vram.min(pool);
+        (vram, pool.saturating_sub(vram))
+    } else {
+        (vram, pool)
+    };
+    let moe = looks_like_moe(repo, tags) || config.is_some_and(RepoConfig::is_moe);
 
     let mut mmprojs = files
         .iter()
@@ -410,6 +497,80 @@ pub(crate) fn assess_repo(
             projector.recommended = true;
             projector.id.clone()
         });
+    let projector_bytes = mmprojs
+        .iter()
+        .find(|projector| projector.recommended)
+        .map_or(0, |projector| projector.size_bytes);
+
+    let total = vram.saturating_add(ram);
+    let mut quants = main_quant_groups(files)
+        .into_iter()
+        .map(|group| {
+            let size = group.size_bytes;
+            let needed = percent(size, 106)
+                .saturating_add(projector_bytes)
+                .saturating_add(RUNTIME_OVERHEAD);
+            let (status, required_vram_bytes, required_ram_bytes) = if size == 0 {
+                (FitStatus::TooLarge, 0, 0)
+            } else if needed <= vram {
+                (FitStatus::FitsVram, needed, RUNTIME_OVERHEAD)
+            } else if needed <= total {
+                // The rest of the weights and the KV cache live in RAM. Keep
+                // the whole VRAM budget resident only when the file needs it.
+                let vram_part = vram.min(needed.saturating_sub(RUNTIME_OVERHEAD));
+                let status = if moe && vram > 0 {
+                    FitStatus::MoeOffload
+                } else {
+                    FitStatus::PartialRam
+                };
+                (status, vram_part, needed.saturating_sub(vram_part))
+            } else {
+                (
+                    FitStatus::TooLarge,
+                    vram.min(needed),
+                    needed.saturating_sub(vram),
+                )
+            };
+            QuantEstimate {
+                quant_id: group.key,
+                label: group.label,
+                size_bytes: size,
+                required_vram_bytes,
+                required_ram_bytes,
+                status,
+                recommended: false,
+                quality_reduced: false,
+            }
+        })
+        .collect::<Vec<_>>();
+    quants.sort_by_key(|quant| quant.size_bytes);
+    let pick = |floor: u8| {
+        quants
+            .iter()
+            .enumerate()
+            .filter(|(_, quant)| quant.status != FitStatus::TooLarge)
+            .filter(|(_, quant)| quant_quality(&quant.label) >= floor)
+            .min_by_key(|(_, quant)| quant.size_bytes)
+            .map(|(index, _)| index)
+    };
+    let chosen = pick(QUALITY_FLOOR)
+        .or_else(|| pick(QUALITY_MIN))
+        .or_else(|| {
+            // Nothing in the Q4 range fits: fall back to the best compact quant and
+            // flag it so the UI can warn about the quality drop.
+            quants
+                .iter()
+                .enumerate()
+                .filter(|(_, quant)| quant.status != FitStatus::TooLarge)
+                .max_by_key(|(_, quant)| (quant_quality(&quant.label), Reverse(quant.size_bytes)))
+                .map(|(index, _)| index)
+        });
+    let recommended_quant_id = chosen.map(|index| {
+        let quant = &mut quants[index];
+        quant.recommended = true;
+        quant.quality_reduced = quant_quality(&quant.label) < QUALITY_MIN;
+        quant.quant_id.clone()
+    });
 
     RepoAssessment {
         repo: repo.into(),
@@ -481,19 +642,27 @@ impl HfClient {
         settings: &Settings,
     ) -> AppResult<RepoAssessment> {
         let data = self.repo(repo).await?;
+        let has_config = data
+            .siblings
+            .iter()
+            .any(|sibling| sibling.rfilename == "config.json");
+        let config = if has_config {
+            self.repo_config(&data.id).await.ok()
+        } else {
+            None
+        };
         let files = data
             .siblings
             .into_iter()
             .filter_map(Sibling::model_file)
             .collect::<Vec<_>>();
-        let context_length = data.gguf.and_then(|gguf| gguf.context_length);
         Ok(assess_repo(
             &data.id,
             &data.tags,
             &files,
             hardware,
             settings,
-            context_length,
+            config.as_ref(),
         ))
     }
 
@@ -526,6 +695,15 @@ impl HfClient {
     async fn repo(&self, repo: &str) -> AppResult<Repo> {
         let mut url = hf_url(["api", "models"].into_iter().chain(repo_parts(repo)?))?;
         url.query_pairs_mut().append_pair("blobs", "true");
+        self.json(url).await
+    }
+
+    async fn repo_config(&self, repo: &str) -> AppResult<RepoConfig> {
+        let url = hf_url(
+            repo_parts(repo)?
+                .into_iter()
+                .chain(["raw", "main", "config.json"]),
+        )?;
         self.json(url).await
     }
 
@@ -675,6 +853,7 @@ pub(crate) fn http_error(error: reqwest::Error) -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tuner::memory::GIB;
 
     #[test]
     fn search_url_requests_only_gguf_and_preserves_search_options() {
@@ -869,6 +1048,195 @@ mod tests {
         assert!(owners.len() >= 3, "found only {owners:?}");
     }
 
+    fn files_from_raw(raw: &str) -> Vec<ModelFile> {
+        let siblings: Vec<Sibling> = serde_json::from_str(raw).unwrap();
+        siblings
+            .into_iter()
+            .filter_map(Sibling::model_file)
+            .collect::<Vec<_>>()
+    }
+
+    #[test]
+    fn moe_quants_plan_a_hybrid_offload_on_eight_gigabytes_of_vram() {
+        let files = files_from_raw(
+            r#"[
+                {"rfilename":"Qwen4-35B-A3B-UD-IQ2_XXS.gguf","size":18038862643},
+                {"rfilename":"Qwen4-35B-A3B-UD-Q4_K_M.gguf","size":24373941002},
+                {"rfilename":"Qwen4-35B-A3B-Q8_0.gguf","size":40802189312},
+                {"rfilename":"Qwen4-35B-A3B-BF16.gguf","size":75161927680}
+            ]"#,
+        );
+        let report = assess_repo(
+            "unsloth/Qwen4-35B-A3B-GGUF",
+            &[],
+            &files,
+            &test_hardware(8, 32, false),
+            &Settings::default(),
+            None,
+        );
+        let by_label = |label: &str| {
+            report
+                .quants
+                .iter()
+                .find(|quant| quant.label == label)
+                .unwrap()
+        };
+        for small in ["UD-IQ2_XXS", "UD-Q4_K_M"] {
+            let quant = by_label(small);
+            assert_eq!(quant.status, FitStatus::MoeOffload, "{small}");
+            assert!(quant.required_vram_bytes <= 7 * GIB, "{small}");
+            assert!(
+                quant.required_ram_bytes > quant.required_vram_bytes,
+                "{small} must offload more than it keeps on the GPU"
+            );
+            assert!(
+                quant.required_vram_bytes + quant.required_ram_bytes >= quant.size_bytes,
+                "{small} must budget the whole file"
+            );
+        }
+        assert_eq!(by_label("Q8_0").status, FitStatus::TooLarge);
+        assert_eq!(by_label("BF16").status, FitStatus::TooLarge);
+        assert_eq!(
+            report.recommended_quant_id.as_deref(),
+            Some("Qwen4-35B-A3B-UD-Q4_K_M")
+        );
+    }
+
+    #[test]
+    fn moe_detection_uses_config_and_name_patterns() {
+        let files = files_from_raw(
+            r#"[
+                {"rfilename":"model-Q4_K_M.gguf","size":21474836480}
+            ]"#,
+        );
+        let config = RepoConfig {
+            num_experts: Some(64),
+            ..RepoConfig::default()
+        };
+        let with_config = assess_repo(
+            "acme/unknown-arch",
+            &[],
+            &files,
+            &test_hardware(8, 32, false),
+            &Settings::default(),
+            Some(&config),
+        );
+        assert_eq!(with_config.quants[0].status, FitStatus::MoeOffload);
+
+        let dense = assess_repo(
+            "acme/unknown-arch",
+            &[],
+            &files,
+            &test_hardware(8, 32, false),
+            &Settings::default(),
+            None,
+        );
+        assert_eq!(dense.quants[0].status, FitStatus::PartialRam);
+
+        for (name, expected) in [
+            ("unsloth/Qwen4-35B-A3B-GGUF", true),
+            ("mistralai/Mixtral-8x7B-Instruct-v0.1", true),
+            ("deepseek-ai/DeepSeek-V3", true),
+            ("acme/MoE-7B", true),
+            ("Qwen/Qwen3-4B-GGUF", false),
+            ("unsloth/gemma-3-4b-it-GGUF", false),
+            ("bartowski/DeepSeek-Coder-V2-Lite-Instruct-GGUF", true),
+        ] {
+            assert_eq!(looks_like_moe(name, &[]), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn recommendation_skips_degraded_quants_when_q4_fits() {
+        let files = files_from_raw(
+            r#"[
+                {"rfilename":"tiny-UD-IQ1_S.gguf","size":1181116006},
+                {"rfilename":"tiny-UD-IQ2_S.gguf","size":1288490189},
+                {"rfilename":"tiny-Q4_K_M.gguf","size":2791728743},
+                {"rfilename":"tiny-Q5_K_M.gguf","size":3435973837}
+            ]"#,
+        );
+        let report = assess_repo(
+            "acme/tiny",
+            &[],
+            &files,
+            &test_hardware(8, 32, false),
+            &Settings::default(),
+            None,
+        );
+        assert_eq!(report.recommended_quant_id.as_deref(), Some("tiny-Q4_K_M"));
+        let recommended = report
+            .quants
+            .iter()
+            .find(|quant| quant.recommended)
+            .unwrap();
+        assert!(!recommended.quality_reduced);
+    }
+
+    #[test]
+    fn recommendation_prefers_q4_k_m_over_q4_k_s() {
+        let files = files_from_raw(
+            r#"[
+                {"rfilename":"tiny-Q4_K_S.gguf","size":2362232012},
+                {"rfilename":"tiny-Q4_K_M.gguf","size":2500000000}
+            ]"#,
+        );
+        let report = assess_repo(
+            "acme/tiny",
+            &[],
+            &files,
+            &test_hardware(8, 32, false),
+            &Settings::default(),
+            None,
+        );
+        assert_eq!(report.recommended_quant_id.as_deref(), Some("tiny-Q4_K_M"));
+    }
+
+    #[test]
+    fn recommendation_marks_reduced_quality_when_nothing_above_iq3_fits() {
+        let files = files_from_raw(
+            r#"[
+                {"rfilename":"big-UD-IQ2_XXS.gguf","size":26628797235},
+                {"rfilename":"big-UD-IQ3_S.gguf","size":30000000000}
+            ]"#,
+        );
+        let report = assess_repo(
+            "acme/big",
+            &["moe".into()],
+            &files,
+            &test_hardware(8, 32, false),
+            &Settings::default(),
+            None,
+        );
+        assert_eq!(report.recommended_quant_id.as_deref(), Some("big-UD-IQ3_S"));
+        let recommended = report
+            .quants
+            .iter()
+            .find(|quant| quant.recommended)
+            .unwrap();
+        assert!(recommended.quality_reduced);
+    }
+
+    #[test]
+    fn full_vram_fit_keeps_a_small_ram_allowance() {
+        let files = files_from_raw(
+            r#"[
+                {"rfilename":"tiny-Q4_K_M.gguf","size":2791728743}
+            ]"#,
+        );
+        let report = assess_repo(
+            "acme/tiny",
+            &[],
+            &files,
+            &test_hardware(16, 32, false),
+            &Settings::default(),
+            None,
+        );
+        let quant = &report.quants[0];
+        assert_eq!(quant.status, FitStatus::FitsVram);
+        assert_eq!(quant.required_ram_bytes, 512 << 20);
+    }
+
     #[test]
     fn assessment_prefers_a_usable_quant_across_memory_profiles() {
         let raw = r#"[
@@ -912,24 +1280,6 @@ mod tests {
                 report.recommended_mmproj_id.as_deref(),
                 Some("nested/tiny-mmproj-F16.gguf")
             );
-            if vram == 6 {
-                let capped = assess_repo(
-                    "test/tiny",
-                    &["family_moe".into()],
-                    &files,
-                    &hw,
-                    &Settings {
-                        ctx_limit: Some(2048),
-                        ..Settings::default()
-                    },
-                    None,
-                );
-                assert_eq!(
-                    capped.quants[1].required_vram_bytes,
-                    report.quants[1].required_vram_bytes
-                );
-                assert!(capped.quants[1].required_ram_bytes < report.quants[1].required_ram_bytes);
-            }
         }
     }
 }

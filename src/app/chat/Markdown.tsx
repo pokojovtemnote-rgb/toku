@@ -118,7 +118,7 @@ export function Markdown({ content }: { content: string }) {
   return (
     <div className="min-w-0 text-[13px] text-ink-2">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={[[remarkGfm, { singleTilde: false }]]}
         rehypePlugins={[rehypeHighlight]}
         components={components}
       >

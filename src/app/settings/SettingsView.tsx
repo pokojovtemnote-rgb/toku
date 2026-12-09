@@ -181,6 +181,23 @@ export function SettingsView() {
     }
   };
 
+  const searxngConfigured = searxngUrl.trim().length > 0;
+  // Until the user picks a provider, show what actually runs: SearXNG when a
+  // base URL is stored, DuckDuckGo otherwise.
+  const storedProvider =
+    settings.webProvider === "searxng" && !searxngConfigured
+      ? "duckduckgo"
+      : settings.webProvider;
+  const webProvider = storedProvider ?? (searxngConfigured ? "searxng" : "duckduckgo");
+  const changeProvider = (value: string) => {
+    save({ webProvider: value });
+    if (value !== "searxng" && searxngUrl) {
+      setSearxngUrl("");
+      setSearchSaved(false);
+      void ipc.searchSettingsSet(null).catch(() => undefined);
+    }
+  };
+
   return (
     <div className="h-full overflow-y-auto">
       <div className="max-w-[840px] px-6 py-6">
@@ -272,14 +289,14 @@ export function SettingsView() {
             description={t("settings.searchProvider.desc")}
           >
             <Select
-              value={settings.webProvider ?? "duckduckgo"}
+              value={webProvider}
               options={searchProviderOptions}
-              onChange={(value) => save({ webProvider: value })}
+              onChange={changeProvider}
               label={t("settings.searchProvider.label")}
               className="w-[178px]"
             />
           </Row>
-          {settings.webProvider === "searxng" ? (
+          {webProvider === "searxng" ? (
             <div className="border-b border-line py-3">
               <div className="text-[12.5px] text-ink">
                 {t("settings.searxng.title")}
