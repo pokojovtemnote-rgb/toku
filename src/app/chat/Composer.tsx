@@ -648,7 +648,7 @@ export function Composer() {
             role="status"
             className="mt-2 text-[11px] text-ink-3"
           >
-            {t("chat.selectModelToSend")}
+            {activeTarget ? t("chat.modelStartsOnSend") : t("chat.selectModelToSend")}
           </motion.p>
         ) : null}
       </AnimatePresence>

@@ -44,6 +44,9 @@ export const enModels = {
   "models.planProvisional":
     "Provisional profile: engine capabilities are not confirmed.",
   "models.planLoading": "Calculating profile…",
+  "models.planTimeout": "The launch plan did not finish in time. Try again.",
+  "models.forceWarning": "Free memory is tight right now. This plan uses the machine's total memory; close other apps before launching.",
+  "models.launchAnyway": "Launch anyway",
   "models.fileSection": "File",
   "models.row.backend": "Backend",
   "models.row.context": "Context",
@@ -178,6 +181,9 @@ export const ruModels: Record<ModelsKey, string> = {
   "models.planProvisional":
     "Профиль предварительный: возможности движка не подтверждены.",
   "models.planLoading": "Считаем профиль…",
+  "models.planTimeout": "План запуска не успел рассчитаться. Попробуйте ещё раз.",
+  "models.forceWarning": "Свободной памяти сейчас мало. План рассчитан на общую память ПК — закройте лишние приложения перед запуском.",
+  "models.launchAnyway": "Запустить всё равно",
   "models.fileSection": "Файл",
   "models.row.backend": "Бэкенд",
   "models.row.context": "Контекст",

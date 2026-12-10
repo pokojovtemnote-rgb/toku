@@ -319,6 +319,8 @@ export interface LaunchPlan {
   requiredRamBytes: number;
   requiredVramBytes: number;
   provisional: boolean;
+  force: boolean;
+  warning: string | null;
   reasons: string[];
   speedRange: SpeedRange | null;
 }

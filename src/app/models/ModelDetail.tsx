@@ -53,18 +53,24 @@ export function ModelDetail({
     let alive = true;
     setPlan(null);
     setError(null);
+    const timer = window.setTimeout(() => {
+      if (alive) setError(t("models.planTimeout"));
+    }, 12000);
     ipc
       .modelPlan(model.id)
       .then((next) => {
+        window.clearTimeout(timer);
         if (alive) setPlan(next);
       })
       .catch((cause) => {
+        window.clearTimeout(timer);
         if (alive) setError(toAppError(cause).message);
       });
     return () => {
       alive = false;
+      window.clearTimeout(timer);
     };
-  }, [model.id]);
+  }, [model.id, t]);
 
   const isRunning = engine.state === "ready" && engine.modelId === model.id;
 
@@ -143,7 +149,11 @@ export function ModelDetail({
             ) : (
               <Play size={11} strokeWidth={2.2} />
             )}
-            {isRunning ? t("models.stop") : t("models.launch")}
+            {isRunning
+              ? t("models.stop")
+              : plan?.force
+                ? t("models.launchAnyway")
+                : t("models.launch")}
           </button>
           <button
             type="button"
@@ -193,6 +203,11 @@ export function ModelDetail({
             {plan.provisional ? (
               <div className="pt-2 text-[10.5px] text-ink-3">
                 {t("models.planProvisional")}
+              </div>
+            ) : null}
+            {plan.force ? (
+              <div className="mt-2 rounded-md border border-[#F59E0B]/30 bg-[#F59E0B]/10 px-2.5 py-2 text-[10.5px] leading-relaxed text-[#FBBF24]">
+                {t("models.forceWarning")}
               </div>
             ) : null}
             {plan.reasons.length > 0 ? (

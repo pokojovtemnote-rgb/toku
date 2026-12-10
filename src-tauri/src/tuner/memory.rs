@@ -87,6 +87,25 @@ pub fn ram_budget(hw: &HardwareReport) -> u64 {
     hw.ram_available_bytes.saturating_sub(reserve)
 }
 
+/// RAM the planner may count on when weights can stay memory-mapped and the
+/// machine is allowed to page them in later. This is hardware capacity, not
+/// the free snapshot taken when the app started.
+pub fn total_ram_budget(hw: &HardwareReport) -> u64 {
+    let reserve = (hw.ram_total_bytes as u128 * 15 / 100).max(2 * GIB as u128) as u64;
+    hw.ram_total_bytes.saturating_sub(reserve)
+}
+
+/// Same idea as [`gpu_budget`], but based on the GPU's total memory instead of
+/// the momentary free amount.
+pub fn total_gpu_budget(hw: &HardwareReport, gpu: &GpuReport) -> u64 {
+    if matches!(gpu.memory_kind, MemoryKind::Unified | MemoryKind::Shared) {
+        return total_ram_budget(hw);
+    }
+    gpu.total_bytes
+        .map(|total| total.saturating_sub(VRAM_RESERVE))
+        .unwrap_or(0)
+}
+
 pub fn compute_reserve(weight_bytes: u64) -> u64 {
     (weight_bytes / 10).max(256 << 20)
 }

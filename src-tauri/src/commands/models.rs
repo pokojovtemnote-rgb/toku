@@ -148,7 +148,6 @@ pub async fn model_plan(
     preferred_backend: Option<String>,
     state: State<'_, AppState>,
 ) -> AppResult<LaunchPlan> {
-    let _gate = state.engine.install_gate.lock().await;
     let model = state.db.model(&model_id)?;
     let settings = state.db.load_settings()?;
     let planned = prepare_plan(
@@ -427,6 +426,8 @@ mod tests {
             required_ram_bytes: 256,
             required_vram_bytes: 4096,
             provisional: false,
+            force: false,
+            warning: None,
             reasons: Vec::new(),
             speed_range: None,
         };
