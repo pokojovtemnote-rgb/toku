@@ -427,12 +427,27 @@ fn workspace_name(workspace: &str) -> &str {
 }
 
 fn workspace_instruction(workspace: &str, messages: &[ChatTurn]) -> String {
-    let template = if last_user(messages).is_some_and(|turn| contains_cyrillic(&turn.content)) {
+    let russian = last_user(messages).is_some_and(|turn| contains_cyrillic(&turn.content));
+    let template = if russian {
         WORKSPACE_INSTRUCTION_RU
     } else {
         WORKSPACE_INSTRUCTION_EN
     };
-    template.replace("{name}", workspace_name(workspace))
+    let environment = if cfg!(windows) {
+        "Windows (cmd / PowerShell)"
+    } else if cfg!(target_os = "macos") {
+        "macOS (zsh)"
+    } else {
+        "Linux (bash)"
+    };
+    let instruction = template.replace("{name}", workspace_name(workspace));
+    if russian {
+        format!(
+            "{instruction}\n\nОкружение: ОС: {environment}. Используй команды для этой оболочки."
+        )
+    } else {
+        format!("{instruction}\n\nEnvironment: OS: {environment}. Use commands for this shell.")
+    }
 }
 
 pub(super) fn wants_workspace_action(text: &str) -> bool {

@@ -221,7 +221,7 @@ fn plan_keeps_requested_ctx_or_returns_reason() {
 
     let plan = plan_launch_params(&input, &hw, &EngineCaps::default()).unwrap();
 
-    assert_eq!(plan.ctx, 4096);
+    assert_eq!(plan.ctx, 16384);
     assert!(plan.reasons.iter().any(|reason| reason.contains("32768")));
 }
 

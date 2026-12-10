@@ -314,6 +314,7 @@ export interface LaunchPlan {
   batch: number;
   uBatch: number;
   parallel: number;
+  threads: number;
   weightBytes: number;
   kvBytes: number;
   requiredRamBytes: number;

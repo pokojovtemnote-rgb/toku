@@ -73,6 +73,7 @@ pub struct LaunchPlan {
     pub batch: u32,
     pub u_batch: u32,
     pub parallel: u32,
+    pub threads: u32,
     pub weight_bytes: u64,
     pub kv_bytes: u64,
     pub required_ram_bytes: u64,
@@ -101,6 +102,8 @@ impl LaunchPlan {
             self.u_batch.to_string(),
             "-np".to_string(),
             self.parallel.to_string(),
+            "-t".to_string(),
+            self.threads.to_string(),
         ];
         if let Some(n_cpu_moe) = self.n_cpu_moe {
             args.push("-ncmoe".to_string());
@@ -217,6 +220,7 @@ pub fn plan_launch_params(
                     batch,
                     u_batch,
                     parallel: 1,
+                    threads: hw.cpu_physical_cores.max(1),
                     weight_bytes: input.weight_bytes,
                     kv_bytes: kv,
                     required_ram_bytes: ram_need,
@@ -304,16 +308,12 @@ fn backend_for(gpu: &crate::hardware::GpuReport, preferred: Option<&str>) -> Str
 /// Profile from the decision table: card class, context, batch.
 pub(crate) fn profile(vram_total: u64) -> (u32, u32, u32) {
     let gib = memory::GIB;
-    if vram_total >= 32 * gib {
+    if vram_total >= 24 * gib {
         (32768, 512, 256)
-    } else if vram_total >= 24 * gib {
-        (16384, 512, 256)
-    } else if vram_total >= 16 * gib {
-        (8192, 512, 256)
-    } else if vram_total >= 12 * gib {
-        (8192, 256, 128)
-    } else if vram_total >= 8 * gib {
-        (4096, 256, 128)
+    } else if vram_total >= 7 * gib {
+        (16384, 256, 128)
+    } else if vram_total >= 5 * gib {
+        (8192, 128, 64)
     } else {
         (4096, 128, 64)
     }
@@ -455,6 +455,7 @@ fn cpu_plan(
         batch: 128,
         u_batch: 64,
         parallel: 1,
+        threads: hw.cpu_physical_cores.max(1),
         weight_bytes: input.weight_bytes,
         kv_bytes: kv,
         required_ram_bytes: ram_need,

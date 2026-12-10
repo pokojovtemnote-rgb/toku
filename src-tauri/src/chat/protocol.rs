@@ -13,6 +13,40 @@ use crate::providers::{self, ProviderProtocol};
 
 const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 const MAX_SSE_EVENT_BYTES: usize = 8 * 1024 * 1024;
+/// Rough character budget for a local `llama-server` request. 48k chars is
+/// about 12k tokens, comfortably below the 16k default context while leaving
+/// room for the reply and tool schemas.
+const LOCAL_CONTEXT_CHARS: usize = 48_000;
+
+/// Replaces the oldest, largest tool outputs with a short marker so long
+/// agent chains cannot overflow `n_ctx` with `exceeds the available context
+/// size`. Tool-call pairing is preserved: only the content shrinks.
+fn trim_local_context(body: &mut Value) {
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let mut total = messages
+        .iter()
+        .map(|message| message["content"].as_str().map(str::len).unwrap_or(0))
+        .sum::<usize>();
+    if total <= LOCAL_CONTEXT_CHARS {
+        return;
+    }
+    const MARKER: &str = "[older tool output trimmed to fit the context window]";
+    for message in messages.iter_mut() {
+        if message["role"] != "tool" {
+            continue;
+        }
+        let length = message["content"].as_str().map(str::len).unwrap_or(0);
+        if length > 512 {
+            message["content"] = json!(MARKER);
+            total = total.saturating_sub(length) + MARKER.len();
+        }
+        if total <= LOCAL_CONTEXT_CHARS {
+            break;
+        }
+    }
+}
 
 pub(crate) struct TargetEndpoint {
     pub base_url: String,
@@ -85,6 +119,9 @@ impl TargetEndpoint {
     /// gateways are strict about empty tool arrays and orphaned tool choices.
     pub(super) fn wire_body(&self, body: &Value) -> AppResult<Value> {
         let mut body = body.clone();
+        if self.provider_id.is_none() {
+            trim_local_context(&mut body);
+        }
         if self.protocol == ProviderProtocol::Openai {
             sanitize_openai_body(&mut body)?;
         }
@@ -644,6 +681,25 @@ mod tests {
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0]["role"], json!("user"));
         assert_eq!(messages[0]["content"][0]["text"], json!("a\n\nb"));
+    }
+
+    #[test]
+    fn trims_old_tool_outputs_to_fit_the_local_context() {
+        let big = "x".repeat(60_000);
+        let mut body = json!({
+            "messages": [
+                {"role": "user", "content": "hello"},
+                {"role": "assistant", "content": null, "tool_calls": [{"id": "1", "type": "function", "function": {"name": "web_search", "arguments": "{}"}}]},
+                {"role": "tool", "tool_call_id": "1", "content": big},
+                {"role": "assistant", "content": "done"},
+            ]
+        });
+        trim_local_context(&mut body);
+        let messages = body["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 4);
+        assert!(messages[2]["content"].as_str().unwrap().len() < 100);
+        assert_eq!(messages[2]["tool_call_id"], "1");
+        assert_eq!(messages[0]["content"], "hello");
     }
 
     #[test]

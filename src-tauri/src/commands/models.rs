@@ -421,6 +421,7 @@ mod tests {
             batch: 256,
             u_batch: 128,
             parallel: 1,
+            threads: 8,
             weight_bytes: 4096,
             kv_bytes: 256,
             required_ram_bytes: 256,
