@@ -1,11 +1,17 @@
 import { useEffect, useState } from "react";
-import { Pause, Play, X } from "lucide-react";
+import { Check, Pause, Play, X } from "lucide-react";
 import { useT } from "@/i18n";
 import type { ModelsKey } from "@/i18n/models";
 import { ipc, isTauri, toAppError } from "@/ipc/client";
-import type { DownloadRequest, FitStatus, RecommendedModel } from "@/ipc/contracts";
+import type {
+  DownloadRequest,
+  FitStatus,
+  LocalModel,
+  RecommendedModel,
+} from "@/ipc/contracts";
 import { cn } from "@/lib/cn";
 import { useUi } from "@/store/ui";
+import { findRecommendedInstalled } from "./downloadState";
 import { formatBytes, repoName, visibleGroups } from "./format";
 import { ModelBrandIcon } from "./ModelBrandIcon";
 
@@ -42,11 +48,15 @@ export function RecommendedStrip() {
   const t = useT();
   const [items, setItems] = useState<RecommendedModel[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  const [engineBusy, setEngineBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const models = useUi((state) => state.models);
+  const engine = useUi((state) => state.engineStatus);
   const download = useUi((state) => state.modelDownload);
   const downloadPaused = useUi((state) => state.downloadPaused);
   const setModels = useUi((state) => state.setModels);
   const setSelectedModel = useUi((state) => state.setSelectedModel);
+  const setEngineStatus = useUi((state) => state.setEngineStatus);
   const setModelDownload = useUi((state) => state.setModelDownload);
   const setDownloadRequest = useUi((state) => state.setDownloadRequest);
   const setDownloadPaused = useUi((state) => state.setDownloadPaused);
@@ -123,6 +133,34 @@ export function RecommendedStrip() {
     setDownloadPaused(false);
   };
 
+  const run = async (model: LocalModel) => {
+    if (engineBusy) return;
+    setEngineBusy(true);
+    setError(null);
+    try {
+      const status = await ipc.engineStart(model.id);
+      setSelectedModel(model.id);
+      setEngineStatus(status);
+    } catch (cause) {
+      setError(toAppError(cause).message);
+    } finally {
+      setEngineBusy(false);
+    }
+  };
+
+  const stop = async () => {
+    if (engineBusy) return;
+    setEngineBusy(true);
+    setError(null);
+    try {
+      setEngineStatus(await ipc.engineStop());
+    } catch (cause) {
+      setError(toAppError(cause).message);
+    } finally {
+      setEngineBusy(false);
+    }
+  };
+
   if (!isTauri() || items.length === 0) return null;
 
   return (
@@ -136,6 +174,11 @@ export function RecommendedStrip() {
           const percent = active ? Math.round(download.percent) : 0;
           const speed = active ? formatBytes(download.bytesPerSec) : "";
           const tooLarge = item.status === "too_large";
+          const installed = findRecommendedInstalled(item, models);
+          const running =
+            installed !== null &&
+            engine.state === "ready" &&
+            engine.modelId === installed.id;
           const keys = RECOMMENDED_KEYS[item.repo.toLowerCase()];
           return (
             <div
@@ -194,6 +237,31 @@ export function RecommendedStrip() {
                       style={{ transform: `scaleX(${percent / 100})` }}
                     />
                   </div>
+                </div>
+              ) : installed ? (
+                <div className="mt-auto flex items-center justify-between gap-2 pt-2">
+                  <span className="inline-flex min-w-0 items-center gap-1 rounded bg-[#DCFCE7] px-1.5 py-0.5 text-[10px] font-medium text-[#15803D]">
+                    <Check size={10} strokeWidth={3} />
+                    {t("models.downloaded")}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={
+                      busy !== null ||
+                      download !== null ||
+                      engineBusy ||
+                      engine.state === "starting" ||
+                      engine.state === "stopping"
+                    }
+                    onClick={() => (running ? void stop() : void run(installed))}
+                    className={cn(
+                      "h-6 shrink-0 rounded border px-1.5 text-[10.5px] transition-colors",
+                      "border-line text-ink-2 hover:bg-surface-3 hover:text-ink",
+                      "disabled:cursor-default disabled:opacity-50",
+                    )}
+                  >
+                    {running ? t("models.stop") : t("models.launch")}
+                  </button>
                 </div>
               ) : (
                 <div className="mt-auto flex items-center justify-between gap-2 pt-2">

@@ -13,6 +13,7 @@ const LABELS: Record<string, ChatKey> = {
   fs_read: "chat.tool.fsRead",
   fs_search: "chat.tool.fsSearch",
   fs_propose_edit: "chat.tool.fsProposeEdit",
+  fs_write: "chat.createFile",
   fs_list_dir: "chat.tool.fsListDir",
   fs_read_file: "chat.tool.fsReadFile",
   fs_search_text: "chat.tool.fsSearchText",
@@ -147,6 +148,11 @@ export function ToolCard({ step }: { step: ToolStep }) {
       ? String(object(step.arguments)?.query)
       : "";
   const labelKey = LABELS[step.name];
+  const create =
+    edit !== null &&
+    (edit.diff.startsWith("--- /dev/null") ||
+      object(step)?.created === true ||
+      object(step.result)?.created === true);
 
   const act = async (action: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -176,7 +182,7 @@ export function ToolCard({ step }: { step: ToolStep }) {
     >
       <header className="flex flex-wrap items-center gap-2 px-2.5 py-2 text-[11px]">
         <Icon size={14} className={dangerous ? "text-red-300" : "text-accent-hover"} aria-hidden />
-        <span className="min-w-0 break-all font-medium text-ink">{labelKey ? t(labelKey) : step.name}</span>
+        <span className="min-w-0 break-all font-medium text-ink">{create ? t("chat.createFile") : labelKey ? t(labelKey) : step.name}</span>
         <span className={cn("ml-auto text-ink-3", step.status === "error" && "text-red-300")} role="status">
           {sent && step.status === "waiting" ? t("chat.decisionMade") : t(STATUS[step.status])}
         </span>
@@ -255,7 +261,7 @@ export function ToolCard({ step }: { step: ToolStep }) {
             <button type="button" className={cn(ACTION, dangerous ? "border-red-500/50 text-red-300" : "border-accent/40 bg-accent/15 text-ink")}
               disabled={busy || (terminal !== null && !command.trim())}
               onClick={(event) => { if (event.isTrusted) void respond(true); }}>
-              {edit ? t("common.apply") : terminal ? t("chat.runOnce") : t("chat.allowOnce")}
+              {create ? t("chat.createFile") : edit ? t("common.apply") : terminal ? t("chat.runOnce") : t("chat.allowOnce")}
             </button>
             <button type="button" className={cn(ACTION, "text-ink-2")} disabled={busy} onClick={() => void respond(false)}>
               {t("chat.reject")}

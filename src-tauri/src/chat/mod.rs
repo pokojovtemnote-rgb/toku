@@ -1,3 +1,4 @@
+mod history;
 mod protocol;
 mod runtime;
 #[cfg(test)]
@@ -12,7 +13,7 @@ pub(crate) use runtime::{run_stream_with_tools, ActiveStream, ChatRuntime, Decis
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum ChatRole {
     System,
@@ -78,7 +79,7 @@ pub(crate) enum ChatAttachment {
     },
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChatTurn {
     pub role: ChatRole,

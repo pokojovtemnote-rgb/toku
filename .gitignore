@@ -46,6 +46,7 @@ npm-debug.log*
 
 # QA artifacts
 tmp_renders/
+_tmp_renders/
 .superpowers/
 scripts/out/
 

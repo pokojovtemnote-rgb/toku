@@ -15,8 +15,11 @@ import { useT } from "@/i18n";
 import type { ModelsKey } from "@/i18n/models";
 import type { OnboardingKey } from "@/i18n/onboarding";
 import { useUi } from "@/store/ui";
+import {
+  findRecommendedInstalled,
+  findRecommendedLowQuant,
+} from "@/app/models/downloadState";
 import { formatBytes, quantGroups } from "@/app/models/format";
-import { isLowQuantModel } from "@/app/models/HfDetail";
 import { ModelBrandIcon } from "@/app/models/ModelBrandIcon";
 import { TokuIntro } from "./TokuIntro";
 
@@ -204,9 +207,7 @@ export function Onboarding() {
     if (modelDownload) return;
     setError(null);
     setDownloadError((current) => (current?.repo === item.repo ? null : current));
-    const installed = models.find(
-      (model) => model.sourceRepo === item.repo && !isLowQuantModel(model),
-    );
+    const installed = findRecommendedInstalled(item, models);
     if (installed) {
       setSelectedModel(installed.id);
       return;
@@ -456,14 +457,8 @@ export function Onboarding() {
 
                 <div className="mt-4 grid grid-cols-2 gap-1.5">
                   {recommended.slice(0, 2).map((item) => {
-                    const installed = models.find(
-                      (model) =>
-                        model.sourceRepo === item.repo && !isLowQuantModel(model),
-                    );
-                    const lowInstalled = models.find(
-                      (model) =>
-                        model.sourceRepo === item.repo && isLowQuantModel(model),
-                    );
+                    const installed = findRecommendedInstalled(item, models);
+                    const lowInstalled = findRecommendedLowQuant(item, models);
                     const text = RECOMMENDED_TEXT[item.repo.toLowerCase()];
                     const label = text ? t(text.name) : item.name;
                     const reason = text ? t(text.reason) : item.reason;
@@ -475,7 +470,8 @@ export function Onboarding() {
                     const percent = progress ? Math.min(100, Math.max(0, progress.percent)) : 0;
                     const failure = downloadError?.repo === item.repo ? downloadError : null;
                     const active =
-                      (installed !== undefined && installed.id === selectedModelId) || downloading;
+                      (installed !== null && installed.id === selectedModelId) ||
+                      downloading;
                     const busy = modelDownload !== null || downloadRequest !== null;
                     const tooLarge = item.status === "too_large";
                     const tag = quantTag(item.quantId);

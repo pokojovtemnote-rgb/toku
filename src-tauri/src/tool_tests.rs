@@ -75,6 +75,101 @@ async fn edit_dispatch_requires_approval_and_can_roll_back_by_event_edit_id() {
 }
 
 #[tokio::test]
+async fn write_dispatch_creates_a_new_file_only_after_approval_and_rolls_back() {
+    use crate::chat::ChatRuntime;
+    use crate::db::Db;
+    use crate::secrets::MemorySecrets;
+    use crate::tools::{dispatch::Dispatch, Approval, Toggles, ToolState};
+
+    let dir = tempdir();
+    let path = dir.path().join("created.txt");
+    let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+    db.set_tool_setting("workspace", dir.path().to_str())
+        .unwrap();
+    let state = ToolState::default();
+    let secrets = MemorySecrets::default();
+    let dispatch = Dispatch::new(
+        &db,
+        &state,
+        &secrets,
+        Toggles {
+            files: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let chat = ChatRuntime::default();
+    let job = chat.start("stream", "main").unwrap();
+    let args = json!({"path":"created.txt","content":"hello\nworld\n"});
+    let rejected = dispatch
+        .execute("fs_write", Some(&args), &job, "reject", |approval| {
+            let Approval::Edit { diff, .. } = approval else {
+                panic!("expected create approval");
+            };
+            assert!(diff.starts_with("--- /dev/null\n+++ b/created.txt\n"));
+            assert!(diff.contains("+hello\n+world\n"));
+            assert!(!path.exists());
+            chat.respond("main", "stream", "reject", false, None)
+                .unwrap();
+        })
+        .await
+        .unwrap();
+    assert!(rejected.is_none());
+    assert!(!path.exists());
+    let mut id = String::new();
+    let applied = dispatch
+        .execute("fs_write", Some(&args), &job, "apply", |approval| {
+            let Approval::Edit { edit_id, diff, .. } = approval else {
+                panic!("expected create approval");
+            };
+            assert!(diff.starts_with("--- /dev/null\n+++ b/created.txt\n"));
+            assert!(!path.exists());
+            id = edit_id;
+            chat.respond("main", "stream", "apply", true, None).unwrap();
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(applied["editId"], id);
+    assert_eq!(applied["path"], "created.txt");
+    assert_eq!(applied["created"], true);
+    assert!(applied["diff"]
+        .as_str()
+        .unwrap()
+        .starts_with("--- /dev/null\n+++ b/created.txt\n"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "hello\nworld\n");
+    state.rollback(&id).unwrap();
+    assert!(!path.exists());
+    assert!(state.rollback(&id).is_err());
+}
+
+#[test]
+fn create_rejects_existing_targets_missing_parents_and_path_traversal() {
+    let dir = tempdir();
+    let existing = dir.path().join("existing.txt");
+    fs::write(&existing, "old\n").unwrap();
+    let workspace = Workspace::open(dir.path()).unwrap();
+    let error = workspace.create("existing.txt", "new\n").err().unwrap();
+    assert_eq!(error.code, "file_exists");
+    assert_eq!(fs::read_to_string(&existing).unwrap(), "old\n");
+    for path in [
+        "../outside.txt",
+        ".git/config",
+        "missing/nested.txt",
+        "external/file.txt",
+    ] {
+        assert!(workspace.create(path, "new\n").is_err(), "{path}");
+    }
+    let edit = workspace.create("new.txt", "").unwrap();
+    assert!(edit.created);
+    assert!(edit.diff.starts_with("--- /dev/null\n+++ b/new.txt\n"));
+    edit.apply(&workspace).unwrap();
+    assert_eq!(fs::read_to_string(dir.path().join("new.txt")).unwrap(), "");
+    edit.rollback(&workspace).unwrap();
+    assert!(!dir.path().join("new.txt").exists());
+}
+
+#[tokio::test]
 async fn mcp_dispatch_never_connects_for_a_denied_or_unapproved_call() {
     use crate::chat::ChatRuntime;
     use crate::db::Db;

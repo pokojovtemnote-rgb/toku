@@ -275,9 +275,45 @@ impl Workspace {
             id: Uuid::new_v4().to_string(),
             path: path.into(),
             diff,
+            created: false,
             before,
             after: contents.into(),
-            original,
+            original: Some(original),
+            applied: Mutex::new(None),
+        })
+    }
+
+    pub(crate) fn create(&self, path: &str, contents: &str) -> AppResult<Edit> {
+        let (chain, name) = self.parent(path)?;
+        let dir = chain.last().unwrap();
+        match dir.symlink_metadata(&name) {
+            Ok(_) => return Err(file_exists()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return Err(err("Cannot access this workspace path")),
+        }
+        if contents.len() > EDIT_LIMIT || contents.lines().count() > 5000 || contents.contains('\0')
+        {
+            return Err(err(
+                "A new file needs UTF-8 text with at most 64 KiB and 5000 lines",
+            ));
+        }
+        let mut diff = similar::TextDiff::configure()
+            .deadline(Instant::now() + Duration::from_millis(150))
+            .diff_lines("", contents.replace("\r\n", "\n").as_str())
+            .unified_diff()
+            .header("/dev/null", &format!("b/{path}"))
+            .to_string();
+        if diff.is_empty() {
+            diff = format!("--- /dev/null\n+++ b/{path}\n");
+        }
+        Ok(Edit {
+            id: Uuid::new_v4().to_string(),
+            path: path.into(),
+            diff,
+            created: true,
+            before: String::new(),
+            after: contents.into(),
+            original: None,
             applied: Mutex::new(None),
         })
     }
@@ -335,9 +371,10 @@ pub(crate) struct Edit {
     pub id: String,
     pub path: String,
     pub diff: String,
+    pub created: bool,
     before: String,
     after: String,
-    original: Identity,
+    original: Option<Identity>,
     applied: Mutex<Option<Identity>>,
 }
 
@@ -345,6 +382,14 @@ fn conflict() -> AppError {
     AppError::new(
         "edit_conflict",
         "The file changed since the edit was prepared",
+        false,
+    )
+}
+
+fn file_exists() -> AppError {
+    AppError::new(
+        "file_exists",
+        "A file or folder already exists at this path",
         false,
     )
 }
@@ -358,7 +403,18 @@ impl Edit {
         if applied.is_some() {
             return Err(conflict());
         }
-        *applied = Some(self.replace(workspace, self.original, &self.before, &self.after)?);
+        let identity = if self.created {
+            self.create(workspace)?
+        } else {
+            self.replace(
+                workspace,
+                self.original
+                    .ok_or_else(|| AppError::internal("Edit target is missing"))?,
+                &self.before,
+                &self.after,
+            )?
+        };
+        *applied = Some(identity);
         Ok(())
     }
 
@@ -368,8 +424,77 @@ impl Edit {
             .lock()
             .map_err(|_| AppError::internal("Edit lock is poisoned"))?;
         let current = applied.ok_or_else(conflict)?;
-        self.replace(workspace, current, &self.after, &self.before)?;
+        if self.created {
+            self.remove(workspace, current)?;
+        } else {
+            self.replace(workspace, current, &self.after, &self.before)?;
+        }
         *applied = None;
+        Ok(())
+    }
+
+    fn create(&self, workspace: &Workspace) -> AppResult<Identity> {
+        let (chain, name) = workspace.parent(&self.path)?;
+        let dir = chain.last().unwrap();
+        let mut parts = relative(&self.path)?;
+        parts.pop();
+        workspace
+            .verify_location(&parts, dir)
+            .map_err(|_| conflict())?;
+        let mut options = OpenOptions::new();
+        options
+            .write(true)
+            .create_new(true)
+            .follow(FollowSymlinks::No);
+        #[cfg(unix)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = dir.open_with(&name, &options).map_err(|error| {
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                file_exists()
+            } else {
+                io_error(error)
+            }
+        })?;
+        let result = (|| {
+            file.write_all(self.after.as_bytes()).map_err(io_error)?;
+            file.sync_all().map_err(io_error)?;
+            Ok(identity(&file.metadata().map_err(io_error)?))
+        })();
+        if result.is_err() {
+            drop(file);
+            let _ = dir.remove_file(&name);
+        }
+        result
+    }
+
+    fn remove(&self, workspace: &Workspace, file_id: Identity) -> AppResult<()> {
+        let (chain, name) = workspace.parent(&self.path)?;
+        let dir = chain.last().unwrap();
+        let mut parts = relative(&self.path)?;
+        parts.pop();
+        workspace
+            .verify_location(&parts, dir)
+            .map_err(|_| conflict())?;
+        let current = open_text(dir, &name).map_err(|_| conflict())?;
+        if identity(&current.metadata().map_err(io_error)?) != file_id
+            || read_text(&current).map_err(|_| conflict())? != self.after
+        {
+            return Err(conflict());
+        }
+        drop(current);
+        workspace
+            .verify_location(&parts, dir)
+            .map_err(|_| conflict())?;
+        dir.remove_file(&name).map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                conflict()
+            } else {
+                io_error(error)
+            }
+        })?;
         Ok(())
     }
 

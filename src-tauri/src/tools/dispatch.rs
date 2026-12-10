@@ -73,6 +73,12 @@ impl<'a> Dispatch<'a> {
                 &["path", "query"],
             );
             dispatch.add("fs_propose_edit", "Propose replacement UTF-8 content for an existing workspace file. Waits for user approval.", &[("path", STRING), ("content", STRING)], &["path", "content"]);
+            dispatch.add(
+                "fs_write",
+                "Create a new text file inside the workspace with the given path and content. Fails if the file already exists.",
+                &[("path", STRING), ("content", STRING)],
+                &["path", "content"],
+            );
         }
         if toggles.terminal {
             dispatch.add("terminal_run", "Propose one shell command for the user to review. The shell runs on the host from the workspace only after approval.", &[("command", STRING)], &["command"]);
@@ -278,6 +284,27 @@ impl<'a> Dispatch<'a> {
                 }
                 let path = self.workspace_path()?;
                 let result = json!({"editId":edit.id,"path":edit.path});
+                self.state.apply(path, workspace, edit)?;
+                result
+            }
+            "fs_write" => {
+                let workspace = self.workspace()?;
+                let edit = workspace.create(string(args, "path")?, string(args, "content")?)?;
+                let decision = job
+                    .wait_for_decision(call, false, || {
+                        ask(Approval::Edit {
+                            edit_id: edit.id.clone(),
+                            path: edit.path.clone(),
+                            diff: edit.diff.clone(),
+                        })
+                    })
+                    .await?;
+                if !matches!(decision, Decision::Approve(None)) || job.token.is_cancelled() {
+                    return Ok(None);
+                }
+                let path = self.workspace_path()?;
+                let result =
+                    json!({"editId":edit.id,"path":edit.path,"created":true,"diff":edit.diff});
                 self.state.apply(path, workspace, edit)?;
                 result
             }

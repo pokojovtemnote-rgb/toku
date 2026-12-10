@@ -5,6 +5,7 @@ use futures_util::StreamExt;
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
+use super::history::normalize_turns;
 use super::tool_protocol::Round;
 use super::{ChatAttachment, ChatRole, ChatStreamReq, ChatTurn};
 use crate::error::{AppError, AppResult};
@@ -27,8 +28,6 @@ pub(crate) struct TargetEndpoint {
 impl TargetEndpoint {
     pub(super) fn payload(&self, req: &ChatStreamReq) -> AppResult<Value> {
         let anthropic = self.protocol == ProviderProtocol::Anthropic;
-        let mut messages = Vec::new();
-        let mut system = Vec::new();
         for turn in &req.messages {
             if !turn.attachments.is_empty() {
                 if turn.role != ChatRole::User {
@@ -42,12 +41,25 @@ impl TargetEndpoint {
                     validate_attachment(attachment, self.supports_vision)?;
                 }
             }
+        }
+        let mut system = Vec::new();
+        let mut turns = Vec::new();
+        for turn in &req.messages {
             if anthropic && turn.role == ChatRole::System {
                 system.push(turn.content.as_str());
             } else {
-                messages.push(json!({ "role": turn.role.as_str(), "content": message_content(turn, anthropic) }));
+                turns.push(turn.clone());
             }
         }
+        // Normalize after Anthropic system extraction so users separated only
+        // by an extracted system turn are merged on the wire as well.
+        let turns = normalize_turns(&turns);
+        let messages = turns
+            .iter()
+            .map(|turn| {
+                json!({ "role": turn.role.as_str(), "content": message_content(turn, anthropic) })
+            })
+            .collect::<Vec<_>>();
         let mut body = json!({ "model": self.model, "messages": messages, "stream": true });
         if anthropic {
             body["max_tokens"] = json!(req.max_tokens.unwrap_or(4096));
@@ -532,6 +544,106 @@ mod tests {
             provider_id: Some("provider".into()),
             supports_vision: false,
         }
+    }
+
+    fn turn(role: ChatRole, content: &str) -> ChatTurn {
+        ChatTurn {
+            role,
+            content: content.into(),
+            reasoning: None,
+            attachments: Vec::new(),
+        }
+    }
+
+    fn conversation(messages: Vec<ChatTurn>) -> ChatStreamReq {
+        ChatStreamReq {
+            messages,
+            ..payload_request(None)
+        }
+    }
+
+    #[test]
+    fn openai_payload_merges_consecutive_user_turns() {
+        let body = payload_endpoint("custom")
+            .payload(&conversation(vec![
+                turn(ChatRole::System, "System prompt"),
+                turn(ChatRole::User, "a"),
+                turn(ChatRole::User, "b"),
+                turn(ChatRole::Assistant, "c"),
+                turn(ChatRole::User, "d"),
+                turn(ChatRole::User, "e"),
+            ]))
+            .unwrap();
+        let messages = body["messages"].as_array().unwrap();
+        let roles = messages
+            .iter()
+            .map(|message| message["role"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(roles, ["system", "user", "assistant", "user"]);
+        assert_eq!(messages[1]["content"], json!("a\n\nb"));
+        assert_eq!(messages[2]["content"], json!("c"));
+        assert_eq!(messages[3]["content"], json!("d\n\ne"));
+    }
+
+    #[test]
+    fn openai_payload_keeps_a_leading_assistant_turn() {
+        let body = payload_endpoint("custom")
+            .payload(&conversation(vec![
+                turn(ChatRole::Assistant, "earlier answer"),
+                turn(ChatRole::User, "a"),
+                turn(ChatRole::User, "b"),
+            ]))
+            .unwrap();
+        let messages = body["messages"].as_array().unwrap();
+        let roles = messages
+            .iter()
+            .map(|message| message["role"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(roles, ["assistant", "user"]);
+    }
+
+    #[test]
+    fn anthropic_payload_alternates_users_and_extracts_system() {
+        let mut endpoint = payload_endpoint("anthropic");
+        endpoint.protocol = ProviderProtocol::Anthropic;
+        let body = endpoint
+            .payload(&conversation(vec![
+                turn(ChatRole::System, "System prompt"),
+                turn(ChatRole::User, "a"),
+                turn(ChatRole::User, "b"),
+                turn(ChatRole::Assistant, "c"),
+                turn(ChatRole::User, "d"),
+                turn(ChatRole::User, "e"),
+            ]))
+            .unwrap();
+        assert_eq!(body["system"], json!("System prompt"));
+        let messages = body["messages"].as_array().unwrap();
+        let roles = messages
+            .iter()
+            .map(|message| message["role"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(roles, ["user", "assistant", "user"]);
+        assert_eq!(messages[0]["content"][0]["text"], json!("a\n\nb"));
+        assert_eq!(messages[1]["content"], json!("c"));
+        assert_eq!(messages[2]["content"][0]["text"], json!("d\n\ne"));
+    }
+
+    #[test]
+    fn anthropic_payload_merges_users_split_only_by_extracted_systems() {
+        let mut endpoint = payload_endpoint("anthropic");
+        endpoint.protocol = ProviderProtocol::Anthropic;
+        let body = endpoint
+            .payload(&conversation(vec![
+                turn(ChatRole::User, "a"),
+                turn(ChatRole::System, "middle instruction"),
+                turn(ChatRole::User, "b"),
+            ]))
+            .unwrap();
+        assert_eq!(body["system"], json!("middle instruction"));
+        let messages = body["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0]["role"], json!("user"));
+        assert_eq!(messages[0]["content"][0]["text"], json!("a\n\nb"));
     }
 
     #[test]

@@ -93,6 +93,14 @@ const server = createServer(async (req, res) => {
             arguments: { path: "note.txt", content: "Phase 6 QA edited note.\n" },
           };
         }
+      } else if (scenario.includes("QA:create") && toolMessages.length === 0) {
+        call = {
+          name: "fs_write",
+          arguments: {
+            path: "notebook.txt",
+            content: "Toku notebook\nsecond line\n",
+          },
+        };
       } else if (scenario.includes("QA:terminal") && toolMessages.length === 0) {
         call = {
           name: "terminal_run",
@@ -136,6 +144,8 @@ const server = createServer(async (req, res) => {
       } else {
         const answer = scenario.includes("QA:file")
           ? "I read the note and prepared an edit. Approve it to write the file."
+          : scenario.includes("QA:create")
+            ? "I created notebook.txt in your workspace."
           : scenario.includes("QA:terminal")
             ? "I proposed a command. Approve it to run in the workspace."
             : scenario.includes("QA:web")

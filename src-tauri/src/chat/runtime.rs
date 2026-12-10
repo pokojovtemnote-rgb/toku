@@ -413,6 +413,88 @@ fn has_web_tool(body: &Value) -> bool {
     })
 }
 
+const WORKSPACE_INSTRUCTION_EN: &str = "Workspace status: the workspace folder \"{name}\" is connected. You can list, read, create, and edit files inside it and run terminal commands (each command requires user approval).\n\nHard rule: it is FORBIDDEN to claim that a file was created or saved, that a command was executed, or that something works in a \"virtual environment\" unless you actually called the corresponding tool. Never invent file paths.\n\nAvailable tools: fs_write (create a new file with a path and content), fs_propose_edit (edit an existing file), fs_read, fs_list, fs_search, terminal_run.";
+const WORKSPACE_INSTRUCTION_RU: &str = "Статус рабочей папки: папка \"{name}\" подключена. Ты можешь просматривать, читать, создавать и редактировать файлы внутри неё и выполнять команды терминала (каждая команда требует подтверждения пользователя).\n\nЖёсткое правило: ЗАПРЕЩЕНО утверждать, что файл создан или сохранён, что команда выполнена, или что что-то работает в «виртуальной среде», если соответствующий инструмент не был вызван. Никогда не выдумывай пути к файлам.\n\nДоступные инструменты: fs_write (создать новый файл с путём и содержимым), fs_propose_edit (редактировать существующий файл), fs_read, fs_list, fs_search, terminal_run.";
+const TOOLS_UNAVAILABLE_NOTE: &str = "Tools are unavailable for this model. Answer in plain text and do not claim that tools were used, files were created, or commands were executed.";
+
+fn workspace_name(workspace: &str) -> &str {
+    let trimmed = workspace.trim_end_matches(['/', '\\']);
+    std::path::Path::new(trimmed)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or(workspace)
+}
+
+fn workspace_instruction(workspace: &str, messages: &[ChatTurn]) -> String {
+    let template = if last_user(messages).is_some_and(|turn| contains_cyrillic(&turn.content)) {
+        WORKSPACE_INSTRUCTION_RU
+    } else {
+        WORKSPACE_INSTRUCTION_EN
+    };
+    template.replace("{name}", workspace_name(workspace))
+}
+
+pub(super) fn wants_workspace_action(text: &str) -> bool {
+    const CYRILLIC: &[&str] = &["созда", "запиш", "сохран", "выполн", "запуст", "сдела"];
+    const ENGLISH: &[&str] = &["create", "write", "save", "run", "execute"];
+    text.to_lowercase()
+        .split(|character: char| !character.is_alphanumeric())
+        .any(|word| {
+            CYRILLIC.iter().any(|stem| word.starts_with(stem))
+                || ENGLISH.iter().any(|stem| word.starts_with(stem))
+        })
+}
+
+pub(super) fn claims_workspace_success(text: &str) -> bool {
+    const MARKERS: &[&str] = &[
+        "файл создан",
+        "создан",
+        "сохранён",
+        "сохранен",
+        "команда выполнена",
+        "virtual environment",
+        "виртуальной среде",
+        "i created",
+        "file created",
+        "command executed",
+    ];
+    let text = text.to_lowercase();
+    MARKERS.iter().any(|marker| text.contains(marker))
+        || (text.contains("echo") && text.contains('>'))
+}
+
+fn has_tools(body: &Value) -> bool {
+    body["tools"]
+        .as_array()
+        .is_some_and(|tools| !tools.is_empty())
+}
+
+fn template_parser_error(error: &AppError) -> bool {
+    if error.code != "provider_response" || !error.message.starts_with("HTTP 400") {
+        return false;
+    }
+    let message = error.message.to_lowercase();
+    [
+        "unable to generate parser for this template",
+        "chat template",
+        "jinja",
+    ]
+    .iter()
+    .any(|marker| message.contains(marker))
+}
+
+fn without_tools(mut body: Value) -> Value {
+    if let Some(object) = body.as_object_mut() {
+        object.remove("tools");
+        object.remove("tool_choice");
+        if let Some(messages) = object.get_mut("messages").and_then(Value::as_array_mut) {
+            messages.insert(0, json!({"role":"system","content":TOOLS_UNAVAILABLE_NOTE}));
+        }
+    }
+    body
+}
+
 fn empty_failure(message: &ChatMessage) -> bool {
     message.content.is_empty()
         && message.reasoning.as_deref().map_or(true, str::is_empty)
@@ -504,8 +586,27 @@ async fn run_generation(
     }
     let (result, user_message_id, mut message) =
         db.start_chat(req.conversation_id.as_deref(), &req.messages)?;
+    let tools = req.tools.unwrap_or_default();
+    let allow_workspace_retry = endpoint.provider_id.is_none()
+        && (tools.files || tools.terminal)
+        && last_user(&req.messages).is_some_and(|turn| wants_workspace_action(&turn.content));
     let mut injected = 0;
-    if req.tools.is_some_and(|tools| tools.web) {
+    if tools.files || tools.terminal {
+        if let Some(workspace) = db.tool_setting("workspace")? {
+            let instruction = workspace_instruction(&workspace, &req.messages);
+            req.messages.insert(
+                injected,
+                ChatTurn {
+                    role: ChatRole::System,
+                    content: instruction,
+                    reasoning: None,
+                    attachments: Vec::new(),
+                },
+            );
+            injected += 1;
+        }
+    }
+    if tools.web {
         let instruction = web_instruction(&req.messages);
         req.messages.insert(
             injected,
@@ -555,6 +656,7 @@ async fn run_generation(
         job,
         dispatch,
         allow_web_retry,
+        allow_workspace_retry,
         &mut generation,
         &mut message,
         send,
@@ -643,6 +745,7 @@ async fn stream_steps(
     job: &ActiveStream,
     dispatch: &Dispatch<'_>,
     allow_web_retry: bool,
+    allow_workspace_retry: bool,
     generation: &mut Generation,
     message: &mut ChatMessage,
     send: &impl Fn(ChatEvent),
@@ -650,12 +753,15 @@ async fn stream_steps(
     let token = &job.token;
     let mut total_calls = 0;
     let mut forced_web = false;
+    let mut forced_workspace = false;
+    let mut template_retried = false;
+    let mut template_error: Option<AppError> = None;
     for step in 1..=MAX_STEPS {
         let content_start = message.content.len();
         let reasoning_start = message.reasoning.as_ref().map_or(0, String::len);
         let mut splitter = ThinkSplitter::default();
         let (mut round_prompt, mut round_completion) = (None, None);
-        let round = receive(endpoint, &body, token, |part| {
+        let round = match receive(endpoint, &body, token, |part| {
             if token.is_cancelled() {
                 return;
             }
@@ -682,11 +788,35 @@ async fn stream_steps(
                 }
             }
         })
-        .await?;
-        if forced_web {
+        .await
+        {
+            Ok(round) => {
+                template_error = None;
+                round
+            }
+            Err(error) => {
+                if !template_retried
+                    && endpoint.provider_id.is_none()
+                    && has_tools(&body)
+                    && template_parser_error(&error)
+                {
+                    // Some local chat templates cannot express tool calls.
+                    // Answer once without tools instead of failing the chat.
+                    template_retried = true;
+                    template_error = Some(error);
+                    body = without_tools(body);
+                    continue;
+                }
+                // If the tool-free retry also failed, surface the original
+                // template error instead of masking it with the retry result.
+                return Err(template_error.take().unwrap_or(error));
+            }
+        };
+        if forced_web || forced_workspace {
             // The forced choice applies to this request only; later turns must
             // be free to answer normally after the tool result.
             forced_web = false;
+            forced_workspace = false;
             if let Some(object) = body.as_object_mut() {
                 object.remove("tool_choice");
             }
@@ -709,6 +839,18 @@ async fn stream_steps(
             );
         }
         let Some((assistant, calls)) = round.history(endpoint.protocol)? else {
+            if step == 1 && allow_workspace_retry && claims_workspace_success(&message.content) {
+                // A local model claimed success without calling a tool.
+                // Discard the false claim and force exactly one tool attempt.
+                reset_output(message, content_start, reasoning_start);
+                body["tool_choice"] = if endpoint.protocol == ProviderProtocol::Anthropic {
+                    json!({"type":"any"})
+                } else {
+                    json!("required")
+                };
+                forced_workspace = true;
+                continue;
+            }
             if step == 1 && allow_web_retry && has_web_tool(&body) {
                 // A local model answered a clear search request from memory.
                 // Discard that prose and give it one chance to use the web.
@@ -887,6 +1029,16 @@ mod tests {
     }
 
     fn request(web: bool, content: &str) -> ChatStreamReq {
+        request_with_tools(
+            content,
+            web.then(|| Toggles {
+                web: true,
+                ..Default::default()
+            }),
+        )
+    }
+
+    fn request_with_tools(content: &str, tools: Option<Toggles>) -> ChatStreamReq {
         ChatStreamReq {
             stream_id: "test-stream".into(),
             conversation_id: None,
@@ -903,10 +1055,7 @@ mod tests {
             }],
             temperature: None,
             max_tokens: Some(512),
-            tools: web.then(|| Toggles {
-                web: true,
-                ..Default::default()
-            }),
+            tools,
             skills: Vec::new(),
         }
     }
@@ -940,6 +1089,84 @@ mod tests {
         ] {
             assert!(!wants_web_search(text), "{text}");
         }
+    }
+
+    #[test]
+    fn workspace_action_intent_matches_file_and_command_keywords() {
+        for text in [
+            "Создай файл notes.txt",
+            "запиши результат в файл",
+            "Сохрани этот текст",
+            "выполни команду dir",
+            "запусти тесты",
+            "сделай файл отчёта",
+            "Create a file with notes",
+            "write the output to disk",
+            "Save this result",
+            "run the tests",
+            "execute this command",
+        ] {
+            assert!(wants_workspace_action(text), "{text}");
+        }
+        for text in [
+            "Explain Rust ownership",
+            "Напиши функцию сортировки",
+            "Profile this binary",
+            "Привет, как дела?",
+            "What is a virtual environment?",
+        ] {
+            assert!(!wants_workspace_action(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn workspace_success_claims_are_detected() {
+        for text in [
+            "Файл создан.",
+            "Файл сохранён.",
+            "Файл сохранен.",
+            "echo hello > notes.txt",
+            "Команда выполнена.",
+            "It works in a virtual environment.",
+            "Работает в виртуальной среде.",
+            "I created the file.",
+            "The file created successfully.",
+            "The command executed.",
+        ] {
+            assert!(claims_workspace_success(text), "{text}");
+        }
+        for text in [
+            "I can create a file for you.",
+            "Давай обсудим план.",
+            "Here is a plan.",
+        ] {
+            assert!(!claims_workspace_success(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn workspace_instruction_states_rules_in_user_language() {
+        let turn = |role, content: &str| ChatTurn {
+            role,
+            content: content.into(),
+            reasoning: None,
+            attachments: Vec::new(),
+        };
+        let russian = [turn(ChatRole::User, "Создай файл")];
+        let instruction = workspace_instruction("C:\\work\\demo", &russian);
+        assert!(instruction.contains("demo"));
+        assert!(instruction.contains("fs_write"));
+        assert!(instruction.contains("fs_propose_edit"));
+        assert!(instruction.contains("terminal_run"));
+        assert!(instruction.contains("ЗАПРЕЩЕНО"));
+        assert!(instruction.contains("виртуальной среде"));
+
+        let english = [turn(ChatRole::User, "create a file")];
+        let instruction = workspace_instruction("C:\\work\\demo", &english);
+        assert!(instruction.contains("demo"));
+        assert!(instruction.contains("fs_write"));
+        assert!(instruction.contains("FORBIDDEN"));
+        assert!(instruction.contains("virtual environment"));
     }
 
     #[test]
@@ -1046,6 +1273,299 @@ mod tests {
         let detail = db.chat(&chat.id).unwrap();
         assert_eq!(detail.messages.len(), 1);
         assert!(matches!(detail.messages[0].role, ChatRole::User));
+    }
+
+    #[tokio::test]
+    async fn workspace_directive_is_injected_when_files_or_terminal_are_enabled() {
+        for (toggles, expected) in [
+            (Toggles::default(), false),
+            (
+                Toggles {
+                    files: true,
+                    ..Default::default()
+                },
+                true,
+            ),
+            (
+                Toggles {
+                    terminal: true,
+                    ..Default::default()
+                },
+                true,
+            ),
+        ] {
+            let server = Server::http("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/v1", server.server_addr());
+            let (sender, receiver) = mpsc::channel();
+            let thread = std::thread::spawn(move || {
+                let mut request = server
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap();
+                let body: Value = serde_json::from_reader(request.as_reader()).unwrap();
+                sender.send(body).unwrap();
+                respond(request, "ok");
+            });
+            let base = std::fs::canonicalize(std::env::temp_dir())
+                .unwrap_or_else(|_| std::env::temp_dir());
+            let dir = tempfile::Builder::new()
+                .prefix("toku-chat-")
+                .tempdir_in(base)
+                .unwrap();
+            let db = Db::open(Path::new(":memory:")).unwrap();
+            db.set_tool_setting("workspace", dir.path().to_str())
+                .unwrap();
+            let runtime = ChatRuntime::default();
+            run_stream(
+                &db,
+                request_with_tools("create a file", Some(toggles)),
+                endpoint(url, false),
+                runtime.start("test-stream", "main").unwrap(),
+                |_| true,
+            )
+            .await
+            .unwrap();
+            let body = receiver.recv().unwrap();
+            thread.join().unwrap();
+            let system = body["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|message| message["role"].as_str() == Some("system"))
+                .map(|message| message["content"].as_str().unwrap().to_owned());
+            if expected {
+                let system = system.expect("workspace directive");
+                assert!(system.contains("fs_write"));
+                assert!(system.contains("FORBIDDEN"));
+                assert!(system.contains(dir.path().file_name().unwrap().to_str().unwrap()));
+            } else {
+                assert!(system.is_none());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn local_workspace_success_claim_forces_one_tool_retry() {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", server.server_addr());
+        let (sender, receiver) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            for index in 0..3 {
+                let mut request = server
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap();
+                let body: Value = serde_json::from_reader(request.as_reader()).unwrap();
+                sender.send((index, body)).unwrap();
+                if index == 1 {
+                    request
+                        .respond(Response::from_string(
+                            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_mock\",\"type\":\"function\",\"function\":{\"name\":\"fs_read\",\"arguments\":\"{\\\"path\\\":\\\"sample.txt\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n",
+                        ))
+                        .unwrap();
+                } else {
+                    respond(
+                        request,
+                        if index == 0 {
+                            "Файл создан: notes.txt."
+                        } else {
+                            "Готово."
+                        },
+                    );
+                }
+            }
+        });
+        let base =
+            std::fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir());
+        let dir = tempfile::Builder::new()
+            .prefix("toku-chat-")
+            .tempdir_in(base)
+            .unwrap();
+        std::fs::write(dir.path().join("sample.txt"), "fixture").unwrap();
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        db.set_tool_setting("workspace", dir.path().to_str())
+            .unwrap();
+        let runtime = ChatRuntime::default();
+        let result = run_stream(
+            &db,
+            request_with_tools(
+                "Создай файл notes.txt с текстом hello",
+                Some(Toggles {
+                    files: true,
+                    ..Default::default()
+                }),
+            ),
+            endpoint(url, true),
+            runtime.start("test-stream", "main").unwrap(),
+            |_| true,
+        )
+        .await
+        .unwrap();
+        let first = receiver.recv().unwrap();
+        let second = receiver.recv().unwrap();
+        let third = receiver.recv().unwrap();
+        thread.join().unwrap();
+        assert_eq!(first.0, 0);
+        assert!(first.1.get("tool_choice").is_none());
+        assert_eq!(second.0, 1);
+        assert_eq!(second.1["tool_choice"], json!("required"));
+        assert!(second.1.get("tools").is_some());
+        assert_eq!(third.0, 2);
+        assert!(third.1.get("tool_choice").is_none());
+        assert_eq!(
+            db.chat(&result.conversation_id).unwrap().messages[1].content,
+            "Готово."
+        );
+    }
+
+    #[tokio::test]
+    async fn provider_target_does_not_force_workspace_tool_retry() {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", server.server_addr());
+        let (sender, receiver) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            let mut request = server
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap();
+            let body: Value = serde_json::from_reader(request.as_reader()).unwrap();
+            sender.send(body).unwrap();
+            respond(request, "Файл создан.");
+        });
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let runtime = ChatRuntime::default();
+        let result = run_stream(
+            &db,
+            request_with_tools(
+                "Создай файл notes.txt",
+                Some(Toggles {
+                    files: true,
+                    ..Default::default()
+                }),
+            ),
+            endpoint(url, false),
+            runtime.start("test-stream", "main").unwrap(),
+            |_| true,
+        )
+        .await
+        .unwrap();
+        thread.join().unwrap();
+        let body = receiver.recv().unwrap();
+        assert!(body.get("tool_choice").is_none());
+        assert!(receiver.try_recv().is_err());
+        assert_eq!(
+            db.chat(&result.conversation_id).unwrap().messages[1].content,
+            "Файл создан."
+        );
+    }
+
+    #[tokio::test]
+    async fn local_template_parser_error_retries_once_without_tools() {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", server.server_addr());
+        let (sender, receiver) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            for index in 0..2 {
+                let mut request = server
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap();
+                let body: Value = serde_json::from_reader(request.as_reader()).unwrap();
+                sender.send((index, body)).unwrap();
+                if index == 0 {
+                    request
+                        .respond(
+                            Response::from_string(
+                                "Unable to generate parser for this template: gemma3",
+                            )
+                            .with_status_code(400),
+                        )
+                        .unwrap();
+                } else {
+                    respond(request, "ok");
+                }
+            }
+        });
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let runtime = ChatRuntime::default();
+        let result = run_stream(
+            &db,
+            request_with_tools(
+                "hello",
+                Some(Toggles {
+                    files: true,
+                    ..Default::default()
+                }),
+            ),
+            endpoint(url, true),
+            runtime.start("test-stream", "main").unwrap(),
+            |_| true,
+        )
+        .await
+        .unwrap();
+        let first = receiver.recv().unwrap();
+        let second = receiver.recv().unwrap();
+        thread.join().unwrap();
+        assert!(first.1.get("tools").is_some());
+        assert!(second.1.get("tools").is_none());
+        assert!(second.1.get("tool_choice").is_none());
+        let messages = second.1["messages"].as_array().unwrap();
+        assert_eq!(messages[0]["role"], "system");
+        assert!(messages[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Tools are unavailable"));
+        assert_eq!(
+            db.chat(&result.conversation_id).unwrap().messages[1].content,
+            "ok"
+        );
+    }
+
+    #[tokio::test]
+    async fn local_template_parser_error_keeps_original_error_when_retry_fails() {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", server.server_addr());
+        let thread = std::thread::spawn(move || {
+            for index in 0..2 {
+                let request = server
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap();
+                request
+                    .respond(
+                        Response::from_string(if index == 0 {
+                            "Unable to generate parser for this template: gemma3"
+                        } else {
+                            "Retry failed for another reason"
+                        })
+                        .with_status_code(400),
+                    )
+                    .unwrap();
+            }
+        });
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let runtime = ChatRuntime::default();
+        let error = run_stream(
+            &db,
+            request_with_tools(
+                "hello",
+                Some(Toggles {
+                    files: true,
+                    ..Default::default()
+                }),
+            ),
+            endpoint(url, true),
+            runtime.start("test-stream", "main").unwrap(),
+            |_| true,
+        )
+        .await
+        .err()
+        .unwrap();
+        thread.join().unwrap();
+        assert!(error
+            .message
+            .contains("Unable to generate parser for this template"));
+        assert!(!error.message.contains("another reason"));
     }
 
     #[tokio::test]
