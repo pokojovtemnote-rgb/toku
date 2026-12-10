@@ -2,7 +2,7 @@ use toku_lib::error::AppError;
 use toku_lib::hardware::{Confidence, GpuReport, HardwareReport, MemoryKind, ProbeState};
 use toku_lib::tuner::memory::{gpu_budget, kv_bytes, ram_budget, KvType};
 use toku_lib::tuner::{
-    forecast, plan_launch_params, EngineCaps, ForecastInput, PlanInput, SpeedRange,
+    forecast, plan_launch_params, EngineCaps, ForecastInput, PlanInput, PlanReason, SpeedRange,
 };
 
 const GIB: u64 = 1 << 30;
@@ -107,13 +107,13 @@ fn budgets_reserve_headroom() {
 
     assert_eq!(
         gpu_budget(&hw, gpu),
-        (8 * GIB).saturating_sub(1_288_490_189)
+        (7 * GIB).saturating_sub(1_288_490_189)
     );
     assert_eq!(ram_budget(&hw), 24 * GIB - (32 * GIB * 15 / 100));
 }
 
 #[test]
-fn shared_igpu_budget_is_ram_budget() {
+fn shared_igpu_respects_adapter_and_ram_budgets() {
     let mut hw = cpu_only(32 * GIB, 24 * GIB);
     hw.gpus.push(GpuReport {
         id: "gpu-igpu".into(),
@@ -128,7 +128,11 @@ fn shared_igpu_budget_is_ram_budget() {
         hardware_id: Some("pci:1002:164e".into()),
     });
 
-    assert_eq!(gpu_budget(&hw, &hw.gpus[0]), ram_budget(&hw));
+    assert_eq!(gpu_budget(&hw, &hw.gpus[0]), 15 * GIB - 1_288_490_189);
+    hw.gpus[0].free_bytes = Some(0);
+    let plan = plan_launch_params(&dense(4 * GIB), &hw, &EngineCaps::default()).unwrap();
+    assert_eq!(plan.backend, "cpu");
+    assert!(!plan.force);
 }
 
 #[test]
@@ -150,7 +154,10 @@ fn vram_below_requirement_reduces_offload() {
     assert!(plan.n_gpu_layers < 32);
     assert_eq!(plan.backend, "cuda");
     assert!(plan.required_vram_bytes <= gpu_budget(&hw, &hw.gpus[0]));
-    assert!(plan.reasons.iter().any(|reason| reason.contains("VRAM")));
+    assert!(plan
+        .reasons
+        .iter()
+        .any(|reason| matches!(reason, PlanReason::LayersOffloaded { .. })));
 }
 
 #[test]
@@ -190,7 +197,7 @@ fn missing_moe_flag_falls_back_to_gpu_layers() {
     assert!(plan
         .reasons
         .iter()
-        .any(|reason| reason.contains("n-cpu-moe")));
+        .any(|reason| matches!(reason, PlanReason::MoeUnsupported)));
     let args = plan.to_args(&caps);
     assert!(!args.iter().any(|arg| arg == "-ncmoe"));
 }
@@ -222,7 +229,13 @@ fn plan_keeps_requested_ctx_or_returns_reason() {
     let plan = plan_launch_params(&input, &hw, &EngineCaps::default()).unwrap();
 
     assert_eq!(plan.ctx, 16384);
-    assert!(plan.reasons.iter().any(|reason| reason.contains("32768")));
+    assert!(plan.reasons.iter().any(|reason| matches!(
+        reason,
+        PlanReason::ContextReduced {
+            requested: 32768,
+            actual: 16384
+        }
+    )));
 }
 
 #[test]
@@ -262,4 +275,16 @@ fn forecast_without_measurements_is_none() {
 fn app_error_is_reported_with_code() {
     let error = AppError::internal("test");
     assert_eq!(error.code, "internal_error");
+}
+
+#[test]
+fn gpu_memory_pressure_reduces_context_before_forcing() {
+    let hw = hw_with_gpu(8 * GIB, 2 * GIB, 32 * GIB, 24 * GIB);
+    let mut input = moe(3 * GIB);
+    input.requested_ctx = Some(16384);
+    let plan = plan_launch_params(&input, &hw, &EngineCaps::default()).unwrap();
+    assert_eq!(plan.backend, "cuda");
+    assert!(!plan.force);
+    assert!(plan.ctx < 16384);
+    assert!(plan.required_vram_bytes <= gpu_budget(&hw, &hw.gpus[0]));
 }

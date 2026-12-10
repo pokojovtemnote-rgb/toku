@@ -1,3 +1,5 @@
+import type { ConfirmFn } from "@/components/ConfirmProvider";
+import { startModel } from "@/lib/startModel";
 import { create } from "zustand";
 import { open } from "@tauri-apps/plugin-dialog";
 import { tr } from "@/i18n";
@@ -123,9 +125,9 @@ interface UiState {
   openChat: (id: string) => Promise<void>;
   deleteChat: (id: string) => Promise<void>;
   renameChat: (id: string, title: string) => Promise<void>;
-  sendChat: (text: string, attachments: ChatAttachment[]) => Promise<boolean>;
+  sendChat: (text: string, attachments: ChatAttachment[], confirm: ConfirmFn, onAccepted?: () => void) => Promise<boolean>;
   abortChat: () => Promise<void>;
-  regenerate: () => Promise<boolean>;
+  regenerate: (confirm: ConfirmFn) => Promise<boolean>;
   setActiveTarget: (target: ModelTarget | null) => void;
   setProviders: (providers: ProviderProfile[]) => void;
   upsertProvider: (profile: ProviderProfile) => void;
@@ -135,7 +137,7 @@ interface UiState {
   setComposing: (composing: boolean) => void;
   setVisionActive: (active: boolean) => void;
   setCommandOpen: (open: boolean) => void;
-  editMessage: (id: string, content: string) => Promise<boolean>;
+  editMessage: (id: string, content: string, confirm: ConfirmFn) => Promise<boolean>;
   setSettings: (settings: Settings) => void;
   setHardware: (hardware: HardwareReport | null) => void;
   setModelDownload: (progress: DownloadProgress | null) => void;
@@ -192,6 +194,7 @@ export const useUi = create<UiState>((set, get) => {
   let stream: { id: string; controller: AbortController } | null = null;
   let workspaceRequest = 0;
   let providersRequest = 0;
+  let preparingTarget = false;
 
   const settleTools = (streamId: string) => {
     set((state) => ({
@@ -237,6 +240,30 @@ export const useUi = create<UiState>((set, get) => {
     }
   };
 
+  const prepareTarget = async (target: ModelTarget, confirm: ConfirmFn) => {
+    if (target.kind !== "local") return true;
+    if (preparingTarget) return false;
+    preparingTarget = true;
+    try {
+      const actual = await ipc.engineStatus().catch(() => null);
+      if (actual) set({ engineStatus: actual });
+      const engine = get().engineStatus;
+      if (engine.modelId === target.modelId && engine.state === "ready") return true;
+      const replacing = engine.state === "ready" && engine.modelId !== target.modelId;
+      const started = await startModel(target.modelId, confirm, replacing ? async () => {
+        set({ engineStatus: await ipc.engineStop() });
+      } : undefined);
+      if (!started) return false;
+      set({ engineStatus: started });
+      return started.state === "ready";
+    } catch (cause) {
+      set({ chatError: toAppError(cause), modelHintAt: Date.now() });
+      return false;
+    } finally {
+      preparingTarget = false;
+    }
+  };
+
   const submit = async (
     turns: ChatTurn[],
     display: {
@@ -245,6 +272,8 @@ export const useUi = create<UiState>((set, get) => {
       createdAtMs: number;
       appendUser: boolean;
     },
+    confirm: ConfirmFn,
+    onAccepted?: () => void,
   ): Promise<boolean> => {
     const state = get();
     const target = state.activeTarget;
@@ -252,37 +281,12 @@ export const useUi = create<UiState>((set, get) => {
       set({ modelHintAt: Date.now() });
       return false;
     }
-    if (state.streaming) return false;
-
-    if (target.kind === "local") {
-      const actual = await ipc.engineStatus().catch(() => null);
-      if (actual) set({ engineStatus: actual });
-      const engine = actual ?? state.engineStatus;
-      if (engine.state === "ready" && engine.modelId !== target.modelId) {
-        try {
-          set({ engineStatus: await ipc.engineStop() });
-        } catch (cause) {
-          const error = toAppError(cause);
-          set({ chatError: error, modelHintAt: Date.now() });
-          return false;
-        }
-      }
-      const latest = get().engineStatus;
-      if (
-        latest.modelId !== target.modelId ||
-        (latest.state !== "ready" && latest.state !== "starting")
-      ) {
-        try {
-          const started = await ipc.engineStart(target.modelId);
-          set({ engineStatus: started });
-        } catch (cause) {
-          const error = toAppError(cause);
-          set({ chatError: error, modelHintAt: Date.now() });
-          return false;
-        }
-      }
+    if (state.streaming || !(await prepareTarget(target, confirm))) return false;
+    const current = get();
+    if (current.streaming || current.activeChatId !== state.activeChatId || current.activeTarget !== target) {
+      return false;
     }
-
+    onAccepted?.();
     const streamId = crypto.randomUUID();
     const assistantId = `local-assistant-${streamId}`;
     const userId = `local-user-${streamId}`;
@@ -745,7 +749,7 @@ export const useUi = create<UiState>((set, get) => {
       }));
     },
 
-    sendChat: async (text, attachments) => {
+    sendChat: async (text, attachments, confirm, onAccepted) => {
       const trimmed = text.trim();
       if (!trimmed) return false;
       const target = get().activeTarget;
@@ -768,7 +772,7 @@ export const useUi = create<UiState>((set, get) => {
         attachments,
         createdAtMs: Date.now(),
         appendUser: true,
-      });
+      }, confirm, onAccepted);
     },
 
     abortChat: async () => {
@@ -786,7 +790,7 @@ export const useUi = create<UiState>((set, get) => {
       }
     },
 
-    regenerate: async () => {
+    regenerate: async (confirm) => {
       const state = get();
       const target = state.activeTarget;
       if (!target || state.streaming) return false;
@@ -807,7 +811,7 @@ export const useUi = create<UiState>((set, get) => {
           attachments: trailing.attachments,
           createdAtMs: trailing.createdAtMs,
           appendUser: false,
-        });
+        }, confirm);
       }
       let lastAssistant = -1;
       for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -822,13 +826,12 @@ export const useUi = create<UiState>((set, get) => {
         .find((message) => message.role === "user");
       if (!lastUser) return false;
       const kept = turns.slice(0, lastAssistant);
-      set({ messages: messages.slice(0, lastAssistant) });
       return submit(kept, {
         userText: lastUser.content,
         attachments: lastUser.attachments,
         createdAtMs: lastUser.createdAtMs,
         appendUser: false,
-      });
+      }, confirm, () => set({ messages: messages.slice(0, lastAssistant) }));
     },
 
     setActiveTarget: (activeTarget) =>
@@ -876,10 +879,16 @@ export const useUi = create<UiState>((set, get) => {
     setComposing: (composing) => set({ composing }),
     setVisionActive: (visionActive) => set({ visionActive }),
     setCommandOpen: (commandOpen) => set({ commandOpen }),
-    editMessage: async (id, content) => {
+    editMessage: async (id, content, confirm) => {
       const state = get();
       const conversationId = state.activeChatId;
-      if (!conversationId || state.streaming) return false;
+      const target = state.activeTarget;
+      if (!conversationId || !target || state.streaming) return false;
+      if (!(await prepareTarget(target, confirm))) return false;
+      const current = get();
+      if (current.streaming || current.activeChatId !== conversationId || current.activeTarget !== target) {
+        return false;
+      }
       try {
         const detail = await ipc.chatEditMessage(conversationId, id, content);
         const edited = detail.messages.find((message) => message.id === id);
@@ -900,7 +909,7 @@ export const useUi = create<UiState>((set, get) => {
           attachments: edited.attachments,
           createdAtMs: edited.createdAtMs,
           appendUser: false,
-        });
+        }, confirm);
       } catch (cause) {
         set({ chatError: toAppError(cause) });
         return false;

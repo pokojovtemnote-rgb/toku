@@ -1,26 +1,32 @@
-import { lazy, Suspense, useEffect, useState } from "react";
-import { motion } from "framer-motion";
+import { lazy, Suspense, useDeferredValue, useEffect, useState } from "react";
 import { ipc, isTauri } from "@/ipc/client";
-import { fade } from "@/lib/motion";
+import { useT } from "@/i18n";
 import { useUi } from "@/store/ui";
+
+import { Sidebar } from "./Sidebar";
+import { TopBar } from "./TopBar";
+import { StatusBar } from "./StatusBar";
+import { TelemetryDock } from "./TelemetryDock";
+import { ChatView } from "@/app/chat/ChatView";
+import { ActiveDownloads } from "@/features/downloads/ActiveDownloads";
+import { CommandPalette } from "./CommandPalette";
 
 const Onboarding = lazy(() =>
   import("@/app/onboarding/Onboarding").then((module) => ({
     default: module.Onboarding,
   })),
 );
-import { Sidebar } from "./Sidebar";
-import { TopBar } from "./TopBar";
-import { StatusBar } from "./StatusBar";
-import { TelemetryDock } from "./TelemetryDock";
-import { ChatView } from "@/app/chat/ChatView";
-import { ModelsView } from "@/app/models/ModelsView";
-import { SettingsView } from "@/app/settings/SettingsView";
-import { ActiveDownloads } from "@/features/downloads/ActiveDownloads";
-import { CommandPalette } from "./CommandPalette";
+const ModelsView = lazy(() =>
+  import("@/app/models/ModelsView").then(({ ModelsView }) => ({ default: ModelsView })),
+);
+const SettingsView = lazy(() =>
+  import("@/app/settings/SettingsView").then(({ SettingsView }) => ({ default: SettingsView })),
+);
 
 export function AppShell() {
+  const t = useT();
   const view = useUi((s) => s.view);
+  const displayedView = useDeferredValue(view);
   const settings = useUi((s) => s.settings);
   const setSettings = useUi((s) => s.setSettings);
   const setHardware = useUi((s) => s.setHardware);
@@ -161,18 +167,16 @@ export function AppShell() {
         <div className="flex min-w-0 flex-1 flex-col">
           <TopBar />
           <div className="flex min-h-0 flex-1">
-            <main className="min-w-0 flex-1 overflow-hidden">
-              <motion.div
-                key={view}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={fade}
-                className="h-full"
-              >
-                {view === "chat" ? <ChatView /> : null}
-                {view === "models" ? <ModelsView /> : null}
-                {view === "settings" ? <SettingsView /> : null}
-              </motion.div>
+            <main className="min-w-0 flex-1 overflow-hidden" aria-busy={displayedView !== view}>
+              <Suspense fallback={
+                <div role="status" className="m-4 text-sm text-ink-3">
+                  {t("common.loading")}
+                </div>
+              }>
+                {displayedView === "chat" ? <ChatView /> : null}
+                {displayedView === "models" ? <ModelsView /> : null}
+                {displayedView === "settings" ? <SettingsView /> : null}
+              </Suspense>
             </main>
             <TelemetryDock />
           </div>

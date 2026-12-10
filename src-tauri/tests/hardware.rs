@@ -48,6 +48,8 @@ fn gpu(name: &str, vendor: u16, dedicated: Option<u64>, shared: Option<u64>) -> 
         dedicated_bytes: dedicated,
         shared_bytes: shared,
         free_bytes: dedicated.map(|bytes| bytes * 9 / 10),
+        dedicated_used_bytes: None,
+        shared_used_bytes: None,
         driver_version: Some("32.0.15.6109".into()),
         unified: false,
         software: false,

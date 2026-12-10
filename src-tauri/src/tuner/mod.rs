@@ -4,7 +4,7 @@
 use serde::Serialize;
 
 use crate::error::{AppError, AppResult};
-use crate::hardware::HardwareReport;
+use crate::hardware::{HardwareReport, MemoryKind};
 use crate::tuner::memory::ram_budget;
 
 pub mod forecast;
@@ -58,6 +58,22 @@ impl Default for EngineCaps {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(
+    tag = "code",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PlanReason {
+    ContextReduced { requested: u32, actual: u32 },
+    MemoryTight,
+    MoeUnsupported,
+    GpuUnavailable,
+    LayersOffloaded { gpu_layers: u32, total_layers: u32 },
+    MoeOffloaded { cpu_layers: u32 },
+    CpuProfile,
+}
+
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LaunchPlan {
     pub plan_id: String,
@@ -84,7 +100,7 @@ pub struct LaunchPlan {
     pub force: bool,
     /// Machine-readable warning code (currently `memory_tight`).
     pub warning: Option<String>,
-    pub reasons: Vec<String>,
+    pub reasons: Vec<PlanReason>,
     pub speed_range: Option<SpeedRange>,
 }
 
@@ -137,85 +153,73 @@ pub fn plan_launch_params(
 ) -> AppResult<LaunchPlan> {
     validate(input)?;
 
-    let layers = input.block_count;
     let ram = ram_budget(hw);
-    let ram_total = memory::total_ram_budget(hw);
-    let gpu = crate::hardware::select_gpu(hw, input.preferred_backend.as_deref());
+    let cpu = || cpu_plan(input, hw, ram, Vec::new());
+    let Some(gpu) = crate::hardware::select_gpu(hw, input.preferred_backend.as_deref()) else {
+        return cpu();
+    };
+    let budget = memory::gpu_budget(hw, gpu);
+    let total_budget = memory::total_gpu_budget(hw, gpu);
+    let backend = backend_for(gpu, input.preferred_backend.as_deref());
+    let vram_total = gpu.total_bytes.unwrap_or(hw.ram_total_bytes);
+    let (base_ctx, batch, u_batch) = profile(vram_total);
+    let requested = input.requested_ctx.unwrap_or(base_ctx);
+    let ctx_limit = requested.min(base_ctx).min(input.context_length).max(128);
+    let kv_type = if caps.kv_q8_0 && (vram_total < 16 * memory::GIB || budget < 16 * memory::GIB) {
+        KvType::Q8_0
+    } else {
+        KvType::F16
+    };
+    let workspace = memory::workspace_bytes(u_batch);
+    let shared = gpu.memory_kind != MemoryKind::Dedicated;
+    let cpu_fallback = cpu_plan(input, hw, ram, vec![PlanReason::GpuUnavailable]);
 
-    if let Some(gpu) = gpu {
-        let budget = memory::gpu_budget(hw, gpu);
-        let budget_total = memory::total_gpu_budget(hw, gpu);
-        if budget > 0 {
-            let backend = backend_for(gpu, input.preferred_backend.as_deref());
-            let vram_total = gpu.total_bytes.unwrap_or(hw.ram_total_bytes);
-            let (base_ctx, batch, u_batch) = profile(vram_total);
-            let requested = input.requested_ctx.unwrap_or(base_ctx);
-            let ctx = requested
-                .min(base_ctx)
-                .min(input.context_length.max(1))
-                .max(128);
-            let mut reasons = Vec::new();
-            if requested > ctx {
-                reasons.push(format!(
-                    "Запрошенный ctx {requested} уменьшен до {ctx} ради запаса VRAM."
-                ));
-            }
-
-            let kv_type =
-                if caps.kv_q8_0 && (vram_total < 16 * memory::GIB || budget < 16 * memory::GIB) {
-                    KvType::Q8_0
-                } else {
-                    KvType::F16
-                };
+    for (force, available_gpu, available_ram) in [
+        (false, budget, ram),
+        (true, total_budget, memory::total_ram_budget(hw)),
+    ] {
+        if force && cpu_fallback.as_ref().is_ok_and(|plan| !plan.force) {
+            return cpu_fallback;
+        }
+        let mut ctx = ctx_limit;
+        let min_ctx = ctx.min(512);
+        loop {
             let kv = memory::kv_bytes(input, ctx, kv_type);
-            let workspace = memory::workspace_bytes(u_batch);
-
-            let mut candidate = candidate_for(
+            let mut reasons = Vec::new();
+            if let Some((n_gpu_layers, n_cpu_moe, vram_need, ram_need)) = candidate_for(
                 input,
-                layers,
-                budget,
-                ram,
+                input.block_count,
+                available_gpu,
+                available_ram,
                 kv,
                 workspace,
                 caps,
-                false,
+                shared,
+                force,
                 &mut reasons,
-            );
-            let mut force = false;
-            if candidate.is_none() {
-                reasons.push(
-                    "Свободной памяти сейчас мало: план рассчитан на общую память ПК.".to_string(),
-                );
-                candidate = candidate_for(
-                    input,
-                    layers,
-                    budget_total,
-                    ram_total,
-                    kv,
-                    workspace,
-                    caps,
-                    true,
-                    &mut reasons,
-                );
-                force = candidate.is_some();
-            }
-
-            if let Some((n_gpu_layers, n_cpu_moe, vram_need, ram_need)) = candidate {
+            ) {
+                if requested > ctx {
+                    reasons.push(PlanReason::ContextReduced {
+                        requested,
+                        actual: ctx,
+                    });
+                }
+                if force {
+                    reasons.push(PlanReason::MemoryTight);
+                }
                 if input.is_moe() && !caps.n_cpu_moe {
-                    reasons.push(
-                        "Движок не поддерживает -n-cpu-moe: число GPU-слоёв снижено.".to_string(),
-                    );
+                    reasons.push(PlanReason::MoeUnsupported);
                 }
                 return Ok(LaunchPlan {
-                    plan_id: format!("{}-{}-{ctx}", input.model_id, backend),
+                    plan_id: format!("{}-{backend}-{ctx}", input.model_id),
                     model_id: input.model_id.clone(),
                     backend,
                     device_id: Some(gpu.id.clone()),
                     n_gpu_layers,
                     n_cpu_moe,
                     flash_attn: caps.flash_attn,
-                    kv_type_k: kv_type.as_str().to_string(),
-                    kv_type_v: kv_type.as_str().to_string(),
+                    kv_type_k: kv_type.as_str().into(),
+                    kv_type_v: kv_type.as_str().into(),
                     ctx,
                     batch,
                     u_batch,
@@ -227,18 +231,19 @@ pub fn plan_launch_params(
                     required_vram_bytes: vram_need,
                     provisional: hw.confidence != crate::hardware::Confidence::High,
                     force,
-                    warning: force.then(|| "memory_tight".to_string()),
+                    warning: force.then(|| "memory_tight".into()),
                     reasons,
                     speed_range: None,
                 });
             }
-
-            reasons.push("Недостаточно VRAM для GPU-профиля.".to_string());
-            return cpu_plan(input, hw, caps, ram, reasons);
+            if ctx == min_ctx {
+                break;
+            }
+            ctx = (ctx / 2).max(min_ctx);
         }
     }
 
-    cpu_plan(input, hw, caps, ram, Vec::new())
+    cpu_fallback
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -250,34 +255,37 @@ fn candidate_for(
     kv: u64,
     workspace: u64,
     caps: &EngineCaps,
-    combined: bool,
-    reasons: &mut Vec<String>,
+    shared: bool,
+    force: bool,
+    reasons: &mut Vec<PlanReason>,
 ) -> Option<(u32, Option<u32>, u64, u64)> {
     if input.is_moe() && caps.n_cpu_moe {
-        moe_profile(input, layers, budget, ram, kv, workspace, combined, reasons)
+        moe_profile(
+            input, layers, budget, ram, kv, workspace, shared, force, reasons,
+        )
     } else {
-        dense_profile(input, layers, budget, ram, kv, workspace, combined, reasons)
+        dense_profile(
+            input, layers, budget, ram, kv, workspace, shared, force, reasons,
+        )
     }
 }
 
 fn validate(input: &PlanInput) -> AppResult<()> {
     if input.block_count == 0 || input.block_count > 1024 {
-        return Err(invalid("У модели некорректное число слоёв."));
+        return Err(AppError::new(
+            "invalid_model_layers",
+            "Invalid model layer count",
+            false,
+        ));
     }
     if input.weight_bytes == 0 || input.context_length == 0 {
-        return Err(invalid(
-            "В метаданных модели нет размеров весов или контекста.",
+        return Err(AppError::new(
+            "invalid_model_metadata",
+            "Missing model size or context length",
+            false,
         ));
     }
     Ok(())
-}
-
-fn invalid(message: &str) -> AppError {
-    AppError {
-        code: "invalid_model",
-        message: message.to_string(),
-        retryable: false,
-    }
 }
 
 fn share(total: u64, part: u32, whole: u32) -> u64 {
@@ -328,8 +336,9 @@ fn dense_profile(
     ram: u64,
     kv: u64,
     workspace: u64,
-    combined: bool,
-    reasons: &mut Vec<String>,
+    shared: bool,
+    force: bool,
+    reasons: &mut Vec<PlanReason>,
 ) -> Option<(u32, Option<u32>, u64, u64)> {
     let scan = layers.min(256);
     for ngl in (1..=scan).rev() {
@@ -345,12 +354,12 @@ fn dense_profile(
             .saturating_add(kv.saturating_sub(kv_gpu))
             .saturating_add(CPU_BASE);
 
-        if vram_need <= budget
-            && (ram_need <= ram
-                || (combined && vram_need.saturating_add(ram_need) <= budget.saturating_add(ram)))
-        {
+        if fits_memory(vram_need, ram_need, budget, ram, shared, force) {
             if ngl < layers {
-                reasons.push(format!("VRAM: {ngl} из {layers} слоёв модели на GPU."));
+                reasons.push(PlanReason::LayersOffloaded {
+                    gpu_layers: ngl,
+                    total_layers: layers,
+                });
             }
             return Some((ngl, None, vram_need, ram_need));
         }
@@ -368,8 +377,9 @@ fn moe_profile(
     ram: u64,
     kv: u64,
     workspace: u64,
-    combined: bool,
-    reasons: &mut Vec<String>,
+    shared: bool,
+    force: bool,
+    reasons: &mut Vec<PlanReason>,
 ) -> Option<(u32, Option<u32>, u64, u64)> {
     let scan = layers.min(256);
     for n_cpu_moe in 0..=scan {
@@ -380,14 +390,11 @@ fn moe_profile(
             .saturating_add(memory::compute_reserve(gpu_weight));
         let ram_need = share(input.weight_bytes, n_cpu_moe, layers).saturating_add(CPU_BASE);
 
-        if vram_need <= budget
-            && (ram_need <= ram
-                || (combined && vram_need.saturating_add(ram_need) <= budget.saturating_add(ram)))
-        {
+        if fits_memory(vram_need, ram_need, budget, ram, shared, force) {
             if n_cpu_moe > 0 {
-                reasons.push(format!(
-                    "MoE: {n_cpu_moe} слоёв экспертов в CPU (-ncmoe), остальные на GPU."
-                ));
+                reasons.push(PlanReason::MoeOffloaded {
+                    cpu_layers: n_cpu_moe,
+                });
             }
             let n_cpu_moe = (n_cpu_moe > 0).then_some(n_cpu_moe);
             return Some((layers, n_cpu_moe, vram_need, ram_need));
@@ -396,50 +403,63 @@ fn moe_profile(
     None
 }
 
+fn fits_memory(
+    vram: u64,
+    ram: u64,
+    gpu_budget: u64,
+    ram_budget: u64,
+    shared: bool,
+    force: bool,
+) -> bool {
+    if shared {
+        return vram <= gpu_budget && vram.saturating_add(ram) <= ram_budget;
+    }
+    vram <= gpu_budget
+        && (ram <= ram_budget
+            || (force && vram.saturating_add(ram) <= gpu_budget.saturating_add(ram_budget)))
+}
+
 fn cpu_plan(
     input: &PlanInput,
     hw: &HardwareReport,
-    _caps: &EngineCaps,
     ram: u64,
-    mut reasons: Vec<String>,
+    mut reasons: Vec<PlanReason>,
 ) -> AppResult<LaunchPlan> {
     let base_ctx = 4096;
     let requested = input.requested_ctx.unwrap_or(base_ctx);
-    let ctx = requested
-        .min(base_ctx)
-        .min(input.context_length.max(1))
-        .max(128);
-    if requested > ctx {
-        reasons.push(format!(
-            "Запрошенный ctx {requested} уменьшен до {ctx} для CPU-профиля."
-        ));
-    }
-
-    let kv = memory::kv_bytes(input, ctx, KvType::F16);
-    let workspace = memory::workspace_bytes(64);
-    let ram_need = input
+    let mut ctx = requested.min(base_ctx).min(input.context_length).max(128);
+    let min_ctx = ctx.min(512);
+    let fixed = input
         .weight_bytes
-        .saturating_add(kv)
-        .saturating_add(workspace)
+        .saturating_add(memory::workspace_bytes(64))
         .saturating_add(CPU_BASE);
-
-    let ram_total = memory::total_ram_budget(hw);
-    let force = if ram_need > ram {
-        if ram_need > ram_total {
-            return Err(memory::insufficient(&format!(
-                "Недостаточно памяти (RAM): требуется {:.1} GiB, доступно {:.1} GiB.",
-                ram_need as f64 / memory::GIB as f64,
-                ram_total as f64 / memory::GIB as f64
-            )));
+    let (kv, ram_need) = loop {
+        let kv = memory::kv_bytes(input, ctx, KvType::F16);
+        let required = fixed.saturating_add(kv);
+        if required <= ram || ctx == min_ctx {
+            break (kv, required);
         }
-        reasons
-            .push("Свободной памяти сейчас мало: план рассчитан на общую память ПК.".to_string());
-        true
-    } else {
-        false
+        ctx = (ctx / 2).max(min_ctx);
     };
-
-    reasons.push("CPU-профиль: GPU не используется.".to_string());
+    if requested > ctx {
+        reasons.push(PlanReason::ContextReduced {
+            requested,
+            actual: ctx,
+        });
+    }
+    let ram_total = memory::total_ram_budget(hw);
+    if ram_need > ram_total {
+        return Err(memory::insufficient(&format!(
+            "Insufficient RAM: {:.1} GiB required, {:.1} GiB available",
+            ram_need as f64 / memory::GIB as f64,
+            ram_total as f64 / memory::GIB as f64
+        )));
+    }
+    let force = ram_need > ram;
+    if force {
+        reasons.push(PlanReason::MemoryTight);
+    }
+    reasons.push(PlanReason::CpuProfile);
 
     Ok(LaunchPlan {
         plan_id: format!("{}-cpu-{ctx}", input.model_id),
@@ -502,9 +522,22 @@ mod tests {
             let plan = plan_launch_params(&input, &hw, &EngineCaps::default()).unwrap();
             assert_eq!(plan.ctx, expected);
             if raw == "65536" {
-                assert!(plan.reasons.iter().any(|reason| reason.contains("65536")));
+                assert!(plan.reasons.iter().any(|reason| matches!(
+                    reason,
+                    PlanReason::ContextReduced {
+                        requested: 65536,
+                        actual: 4096
+                    }
+                )));
             }
         }
+    }
+
+    #[test]
+    fn dedicated_vram_reserve_applies_to_available_headroom() {
+        let gib = memory::GIB;
+        let hw = hardware(8 * gib, 4 * gib, 32 * gib, 24 * gib);
+        assert!(memory::gpu_budget(&hw, &hw.gpus[0]) <= 4 * gib - memory::VRAM_RESERVE);
     }
 
     fn hardware(vram_total: u64, vram_free: u64, ram_total: u64, ram_free: u64) -> HardwareReport {

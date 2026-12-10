@@ -60,7 +60,7 @@ pub async fn models_delete(
     {
         return Err(AppError {
             code: "engine_stop",
-            message: "Движок ещё останавливается".into(),
+            message: "The inference engine is still stopping".into(),
             retryable: true,
         });
     }
@@ -164,6 +164,7 @@ pub async fn model_plan(
 #[tauri::command]
 pub async fn engine_start(
     model_id: String,
+    confirm_force: Option<bool>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<EngineStatus> {
@@ -174,8 +175,16 @@ pub async fn engine_start(
     ensure_model_files(&model)?;
     let settings = state.db.load_settings()?;
     let planned = prepare_plan(&state, &model, None, None, &settings).await?;
+    ensure_force_confirmed(planned.plan.force, confirm_force)?;
+    let memory_plan = crate::engine::EngineMemoryPlan {
+        device_id: planned.plan.device_id.clone(),
+        required_vram_bytes: planned.plan.required_vram_bytes,
+        required_ram_bytes: planned.plan.required_ram_bytes,
+        ctx: planned.plan.ctx,
+    };
     let req = LaunchConfig {
         model: model.path,
+        memory_plan: Some(memory_plan),
         model_id: Some(model_id),
         args: launch_args(&planned.plan, &planned.caps, planned.device.as_deref()),
         mmproj: model.mmproj_path,
@@ -190,25 +199,38 @@ pub async fn engine_start(
     launch.finish().await
 }
 
+fn ensure_force_confirmed(force: bool, confirmation: Option<bool>) -> AppResult<()> {
+    if force && confirmation != Some(true) {
+        return Err(AppError::new(
+            "engine_force_confirmation",
+            "The launch exceeds available memory and requires confirmation",
+            true,
+        ));
+    }
+    Ok(())
+}
+
 fn ensure_model_files(model: &LocalModel) -> AppResult<()> {
     if !model.path.is_file() {
-        return Err(not_found(format!(
-            "Файл модели не найден: {}",
-            model.path.display()
-        )));
+        return Err(not_found("Model file not found".into()));
     }
-    if let Some(path) = model.split_paths.iter().find(|path| !path.is_file()) {
-        return Err(AppError {
-            code: "gguf_incomplete",
-            message: format!("Отсутствует шард модели: {}", path.display()),
-            retryable: true,
-        });
+    if model.split_paths.iter().any(|path| !path.is_file()) {
+        return Err(AppError::new(
+            "gguf_incomplete",
+            "A model shard is missing",
+            true,
+        ));
     }
-    if let Some(path) = model.mmproj_path.as_ref().filter(|path| !path.is_file()) {
-        return Err(not_found(format!(
-            "Файл mmproj не найден: {}",
-            path.display()
-        )));
+    if model
+        .mmproj_path
+        .as_ref()
+        .is_some_and(|path| !path.is_file())
+    {
+        return Err(AppError::new(
+            "model_projector_missing",
+            "The model projector file is missing",
+            true,
+        ));
     }
     Ok(())
 }
@@ -261,16 +283,7 @@ async fn prepare_plan(
         requested_ctx: requested_ctx.or(settings.ctx_limit),
         preferred_backend: Some(backend.into()),
     };
-    let plan = plan_launch_params(&input, &hardware, &caps).map_err(|error| {
-        if error.code == "invalid_model" {
-            AppError {
-                code: "gguf_invalid",
-                ..error
-            }
-        } else {
-            error
-        }
-    })?;
+    let plan = plan_launch_params(&input, &hardware, &caps)?;
     let device = engine_device(&capabilities, &hardware, &plan);
     Ok(PlannedLaunch {
         install,
@@ -449,5 +462,22 @@ mod tests {
         assert!(!args
             .iter()
             .any(|arg| arg == "--jinja" || arg == "--reasoning-format"));
+    }
+}
+
+#[cfg(test)]
+mod force_tests {
+    use super::*;
+
+    #[test]
+    fn only_explicit_confirmation_can_launch_a_force_plan() {
+        assert!(ensure_force_confirmed(false, None).is_ok());
+        for confirmation in [None, Some(false)] {
+            assert_eq!(
+                ensure_force_confirmed(true, confirmation).unwrap_err().code,
+                "engine_force_confirmation"
+            );
+        }
+        assert!(ensure_force_confirmed(true, Some(true)).is_ok());
     }
 }

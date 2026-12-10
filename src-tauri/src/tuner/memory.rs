@@ -67,18 +67,27 @@ pub fn kv_bytes(input: &PlanInput, ctx: u32, kv: KvType) -> u64 {
 
 /// VRAM the planner may use. Unified memory falls back to the RAM budget.
 pub fn gpu_budget(hw: &HardwareReport, gpu: &GpuReport) -> u64 {
-    if matches!(gpu.memory_kind, MemoryKind::Unified | MemoryKind::Shared) {
+    if gpu.memory_kind == MemoryKind::Unified {
         return ram_budget(hw);
+    }
+    if gpu.memory_kind == MemoryKind::Shared {
+        let ram = ram_budget(hw);
+        let capacity = gpu.total_bytes.unwrap_or(ram);
+        return gpu
+            .free_bytes
+            .map(|free| free.saturating_sub(VRAM_RESERVE))
+            .unwrap_or(capacity)
+            .min(capacity)
+            .min(ram);
     }
     let total = gpu.total_bytes.unwrap_or(0);
     if total == 0 {
         return 0;
     }
-    let usable_total = total.saturating_sub(VRAM_RESERVE);
-    match gpu.free_bytes {
-        Some(free) => free.min(usable_total),
-        None => (total / 10 * 7).min(usable_total),
-    }
+    gpu.free_bytes
+        .unwrap_or(total / 10 * 7)
+        .min(total)
+        .saturating_sub(VRAM_RESERVE)
 }
 
 /// RAM the planner may use, keeping headroom for the OS and the app.
@@ -98,8 +107,12 @@ pub fn total_ram_budget(hw: &HardwareReport) -> u64 {
 /// Same idea as [`gpu_budget`], but based on the GPU's total memory instead of
 /// the momentary free amount.
 pub fn total_gpu_budget(hw: &HardwareReport, gpu: &GpuReport) -> u64 {
-    if matches!(gpu.memory_kind, MemoryKind::Unified | MemoryKind::Shared) {
+    if gpu.memory_kind == MemoryKind::Unified {
         return total_ram_budget(hw);
+    }
+    if gpu.memory_kind == MemoryKind::Shared {
+        let ram = total_ram_budget(hw);
+        return gpu.total_bytes.unwrap_or(ram).min(ram);
     }
     gpu.total_bytes
         .map(|total| total.saturating_sub(VRAM_RESERVE))

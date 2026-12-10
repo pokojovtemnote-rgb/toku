@@ -33,7 +33,10 @@ pub struct GpuProbe {
     pub device_id: u16,
     pub dedicated_bytes: Option<u64>,
     pub shared_bytes: Option<u64>,
+    /// Conservative headroom available to the planner, independent of telemetry.
     pub free_bytes: Option<u64>,
+    pub dedicated_used_bytes: Option<u64>,
+    pub shared_used_bytes: Option<u64>,
     pub driver_version: Option<String>,
     pub unified: bool,
     pub software: bool,
@@ -104,6 +107,54 @@ pub struct HardwareReport {
     pub confidence: Confidence,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResourceSnapshot {
+    pub ram_used_bytes: u64,
+    pub ram_total_bytes: u64,
+    pub adapters: Vec<AdapterMemory>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdapterMemory {
+    pub id: String,
+    pub dedicated_used_bytes: Option<u64>,
+    pub dedicated_total_bytes: Option<u64>,
+    pub shared_used_bytes: Option<u64>,
+    pub shared_total_bytes: Option<u64>,
+}
+
+pub fn resource_snapshot() -> ResourceSnapshot {
+    let ram = cpu::ram();
+    // macOS platform discovery does not expose live adapter memory.
+    #[cfg(target_os = "macos")]
+    let adapters = Vec::new();
+    #[cfg(not(target_os = "macos"))]
+    let adapters = gpu::probe_all()
+        .into_iter()
+        .filter(|gpu| !gpu.software && !gpu.name.trim().is_empty())
+        .map(|gpu| AdapterMemory {
+            id: adapter_id(&gpu),
+            dedicated_used_bytes: gpu.dedicated_used_bytes,
+            dedicated_total_bytes: gpu.dedicated_bytes.filter(|bytes| *bytes > 0),
+            shared_used_bytes: gpu.shared_used_bytes,
+            shared_total_bytes: gpu.shared_bytes.filter(|bytes| *bytes > 0),
+        })
+        .collect();
+    ResourceSnapshot {
+        ram_used_bytes: ram.total_bytes.saturating_sub(ram.available_bytes),
+        ram_total_bytes: ram.total_bytes,
+        adapters,
+    }
+}
+
+fn adapter_id(gpu: &GpuProbe) -> String {
+    gpu.hardware_id
+        .clone()
+        .unwrap_or_else(|| format!("gpu:{:04x}:{:04x}", gpu.vendor_id, gpu.device_id))
+}
+
 /// Builds the report from raw probes. Pure and deterministic.
 pub fn detect_hardware(probes: &dyn HardwareProbes) -> HardwareReport {
     let cpu = probes.cpu();
@@ -138,10 +189,7 @@ pub fn detect_hardware(probes: &dyn HardwareProbes) -> HardwareReport {
             };
 
             GpuReport {
-                id: gpu
-                    .hardware_id
-                    .clone()
-                    .unwrap_or_else(|| format!("gpu:{:04x}:{:04x}", gpu.vendor_id, gpu.device_id)),
+                id: adapter_id(&gpu),
                 name: gpu.name,
                 backends,
                 memory_kind,

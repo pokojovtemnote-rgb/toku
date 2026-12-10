@@ -39,11 +39,29 @@ pub(crate) trait SecretStore: Send + Sync {
     }
 }
 
-pub(crate) struct Keyring;
+pub(crate) struct Keyring {
+    service: String,
+}
+
+impl Keyring {
+    pub(crate) fn new(data_dir_override: Option<&std::path::Path>) -> Self {
+        use sha2::{Digest, Sha256};
+
+        let service = match data_dir_override {
+            Some(path) => {
+                let digest = Sha256::digest(path.as_os_str().as_encoded_bytes());
+                let hex = format!("{digest:x}");
+                format!("toku-qa-{}", &hex[..24])
+            }
+            None => "toku".into(),
+        };
+        Self { service }
+    }
+}
 
 impl SecretStore for Keyring {
     fn get(&self, user: &str) -> AppResult<Option<String>> {
-        match entry(user)?.get_password() {
+        match entry(&self.service, user)?.get_password() {
             Ok(secret) => Ok(Some(secret)),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(_) => Err(unavailable()),
@@ -51,23 +69,25 @@ impl SecretStore for Keyring {
     }
 
     fn set(&self, user: &str, secret: &str) -> AppResult<()> {
-        entry(user)?.set_password(secret).map_err(|_| unavailable())
+        entry(&self.service, user)?
+            .set_password(secret)
+            .map_err(|_| unavailable())
     }
 
     fn delete(&self, user: &str) -> AppResult<()> {
-        match entry(user)?.delete_credential() {
+        match entry(&self.service, user)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(_) => Err(unavailable()),
         }
     }
 }
 
-fn entry(user: &str) -> AppResult<keyring::Entry> {
+fn entry(service: &str, user: &str) -> AppResult<keyring::Entry> {
     #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-    return keyring::Entry::new("toku", user).map_err(|_| unavailable());
+    return keyring::Entry::new(service, user).map_err(|_| unavailable());
     #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     {
-        let _ = user;
+        let _ = (service, user);
         Err(unavailable())
     }
 }
@@ -98,5 +118,21 @@ impl SecretStore for MemorySecrets {
     fn delete(&self, user: &str) -> AppResult<()> {
         self.0.lock().unwrap().remove(user);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn data_directory_overrides_use_distinct_stable_keyring_namespaces() {
+        let a = Keyring::new(Some(Path::new("scratch-a"))).service;
+        let b = Keyring::new(Some(Path::new("scratch-b"))).service;
+        assert_eq!(Keyring::new(None).service, "toku");
+        assert!(a.starts_with("toku-qa-"));
+        assert_ne!(a, b);
+        assert_eq!(a, Keyring::new(Some(Path::new("scratch-a"))).service);
     }
 }

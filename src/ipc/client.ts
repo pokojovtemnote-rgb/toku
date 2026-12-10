@@ -13,6 +13,7 @@ import {
   type EngineStatus,
   type GgufMetadata,
   type HardwareReport,
+  type ResourceSnapshot,
   type HfSearchResult,
   type InstallProgress,
   type McpSaveRequest,
@@ -70,22 +71,32 @@ const CODE_KEYS: Record<string, TKey> = {
   db_error: "errors.db",
   download_failed: "errors.downloadFailed",
   engine_install: "errors.engineInstall",
-  engine_not_installed: "errors.engineNotInstalled",
-  engine_stop: "errors.engineStop",
-  gguf_incomplete: "errors.ggufIncomplete",
   gguf_invalid: "errors.ggufInvalid",
   hf_auth_required: "errors.hfAuth",
   internal_error: "errors.internal",
   invalid_model: "errors.invalidModel",
-  memory_insufficient: "errors.memory",
-  model_not_found: "errors.modelNotFound",
 };
 
 const CYRILLIC = /[\u0400-\u04FF]/;
 
+const MODEL_ERROR_KEYS: Record<string, TKey> = {
+  engine_force_confirmation: "errors.engineForceConfirmation",
+  engine_not_installed: "errors.engineNotInstalled",
+  engine_probe: "errors.engineProbe",
+  engine_busy: "errors.engineBusy",
+  engine_stop: "errors.engineStop",
+  gguf_incomplete: "errors.ggufIncomplete",
+  invalid_model_layers: "errors.invalidModelLayers",
+  invalid_model_metadata: "errors.invalidModelMetadata",
+  memory_insufficient: "errors.memory",
+  model_not_found: "errors.modelNotFound",
+  model_projector_missing: "errors.modelProjectorMissing",
+};
+
 function errorText(code: string, message: string): string {
-  // Backend messages are authored in Russian. Never leak them into the
-  // English UI: fall back to a localized message for the error code.
+  const key = MODEL_ERROR_KEYS[code];
+  if (key) return tr(key);
+  // Keep older localized backend messages out of the English UI.
   if (getActiveLocale() === "en" && CYRILLIC.test(message)) {
     return tr(CODE_KEYS[code] ?? "errors.generic");
   }
@@ -158,6 +169,8 @@ export const ipc = {
   },
 
   /** Hardware probing is native-only; browser preview returns null. */
+  resourceSnapshot: () => (isTauri() ? invoke<ResourceSnapshot>("resource_snapshot") : Promise.resolve(null)),
+
   hardwareDetect: async (): Promise<HardwareReport | null> => {
     if (!isTauri()) return null;
     return invoke<HardwareReport>("detect_hardware");
@@ -269,9 +282,9 @@ export const ipc = {
     });
   },
 
-  engineStart: async (modelId: string): Promise<EngineStatus> => {
+  engineStart: async (modelId: string, confirmForce = false): Promise<EngineStatus> => {
     if (!isTauri()) throw new Error(tr("errors.desktopOnly"));
-    return invoke<EngineStatus>("engine_start", { modelId });
+    return invoke<EngineStatus>("engine_start", { modelId, confirmForce });
   },
 
   providersList: async (): Promise<ProviderProfile[]> => {

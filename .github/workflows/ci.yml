@@ -14,7 +14,7 @@ env:
 
 jobs:
   frontend:
-    name: Frontend build
+    name: Frontend build and chunk size limit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,7 +23,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run build
+      - name: Build and verify JavaScript chunk sizes
+        run: npm run build
 
   rust:
     name: Rust (${{ matrix.os }})

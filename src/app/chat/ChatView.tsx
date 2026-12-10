@@ -1,3 +1,4 @@
+import { useConfirm } from "@/components/ConfirmProvider";
 import { useEffect, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { AlertCircle, Check, Copy, FileText, Pencil, RefreshCw, X } from "lucide-react";
@@ -325,6 +326,7 @@ export function ChatView() {
   const streaming = useUi((s) => s.streaming);
   const steps = useUi((s) => s.toolSteps);
   const chatError = useUi((s) => s.chatError);
+  const confirm = useConfirm();
   const regenerate = useUi((s) => s.regenerate);
   const editMessage = useUi((s) => s.editMessage);
   const dismissChatError = useUi((s) => s.dismissChatError);
@@ -426,14 +428,14 @@ export function ChatView() {
                     last={message.id === lastAssistantId}
                     streaming={streaming?.assistantId === message.id}
                     steps={steps.filter((step) => step.messageId === message.id)}
-                    onRegenerate={regenerate}
+                    onRegenerate={() => regenerate(confirm)}
                   />
                 ) : (
                   <UserRow
                     key={message.id}
                     message={message}
                     disabled={Boolean(streaming)}
-                    onEdit={editMessage}
+                    onEdit={(id, content) => editMessage(id, content, confirm)}
                   />
                 ),
               )}

@@ -18,6 +18,7 @@ export interface ConfirmOptions {
   confirmLabel?: string;
   cancelLabel?: string;
   destructive?: boolean;
+  initialFocus?: "cancel" | "confirm";
 }
 
 export type ConfirmFn = (options: ConfirmOptions) => Promise<boolean>;
@@ -38,6 +39,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   const queue = useRef<PendingConfirm[]>([]);
   const mounted = useRef(true);
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const [current, setCurrent] = useState<PendingConfirm | null>(null);
 
   const confirm = useCallback<ConfirmFn>((options) => {
@@ -71,7 +73,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!current) return;
-    confirmRef.current?.focus();
+    (current.initialFocus === "cancel" ? cancelRef : confirmRef).current?.focus();
   }, [current]);
 
   useEffect(() => {
@@ -81,10 +83,9 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         event.preventDefault();
         event.stopPropagation();
         settle(false);
-      } else if (event.key === "Enter") {
+      } else if (event.key === "Enter" && event.repeat) {
         event.preventDefault();
         event.stopPropagation();
-        settle(true);
       }
     };
     window.addEventListener("keydown", onKey, true);
@@ -139,6 +140,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
               </div>
               <div className="flex items-center justify-end gap-1.5 border-t border-line px-4 py-3">
                 <button
+                  ref={cancelRef}
                   type="button"
                   onClick={() => settle(false)}
                   className="h-7 rounded-md border border-line px-2.5 text-[11.5px] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-line-strong"

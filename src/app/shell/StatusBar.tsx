@@ -1,4 +1,4 @@
-import { useT } from "@/i18n";
+import { useI18n, useT } from "@/i18n";
 import { APP_VERSION } from "@/lib/appVersion";
 import { useUi } from "@/store/ui";
 import { cn } from "@/lib/cn";
@@ -19,6 +19,7 @@ function shortGpu(name: string): string {
 
 export function StatusBar() {
   const t = useT();
+  const { locale } = useI18n();
   const ctxLimit = useUi((s) => s.settings.ctxLimit);
   const hardware = useUi((s) => s.hardware);
   const engine = useUi((s) => s.engineStatus);
@@ -56,7 +57,7 @@ export function StatusBar() {
       <div className="flex min-w-0 items-center gap-1.5">
         <span>{t("shell.context")}</span>
         <span className="font-mono text-[10.5px] text-ink-2">
-          {ctxLimit === null ? t("common.auto") : ctxLimit.toLocaleString("ru-RU")}
+          {ctxLimit === null ? t("common.auto") : ctxLimit.toLocaleString(locale)}
         </span>
         <span className="mx-1 h-3 w-px bg-line" />
         <span

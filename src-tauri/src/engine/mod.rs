@@ -213,6 +213,15 @@ pub enum EngineState {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct EngineMemoryPlan {
+    pub device_id: Option<String>,
+    pub required_vram_bytes: u64,
+    pub required_ram_bytes: u64,
+    pub ctx: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EngineStatus {
     pub state: EngineState,
     pub backend: Option<Backend>,
@@ -224,6 +233,7 @@ pub struct EngineStatus {
     pub run_id: Option<String>,
     pub error: Option<String>,
     pub started_at_ms: Option<u64>,
+    pub memory_plan: Option<EngineMemoryPlan>,
 }
 
 impl Default for EngineStatus {
@@ -239,6 +249,7 @@ impl Default for EngineStatus {
             run_id: None,
             error: None,
             started_at_ms: None,
+            memory_plan: None,
         }
     }
 }

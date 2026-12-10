@@ -38,6 +38,18 @@ export interface HardwareReport {
   confidence: HardwareConfidence;
 }
 
+export interface ResourceSnapshot {
+  ramUsedBytes: number;
+  ramTotalBytes: number;
+  adapters: {
+    id: string;
+    dedicatedUsedBytes: number | null;
+    dedicatedTotalBytes: number | null;
+    sharedUsedBytes: number | null;
+    sharedTotalBytes: number | null;
+  }[];
+}
+
 export type EngineBackend = "cuda" | "vulkan" | "cpu" | "metal" | "rocm" | "sycl";
 export type EngineState =
   | "notInstalled"
@@ -87,6 +99,12 @@ export interface EngineStatus {
   runId: string | null;
   error: string | null;
   startedAtMs: number | null;
+  memoryPlan: {
+    deviceId: string | null;
+    requiredVramBytes: number;
+    requiredRamBytes: number;
+    ctx: number;
+  } | null;
 }
 
 export interface InstallProgress {
@@ -123,6 +141,7 @@ export const NOT_INSTALLED: EngineStatus = {
   runId: null,
   error: null,
   startedAtMs: null,
+  memoryPlan: null,
 };
 
 export interface Settings {
@@ -300,6 +319,12 @@ export interface SpeedRange {
   maxTokS: number;
 }
 
+export type PlanReason =
+  | { code: "contextReduced"; requested: number; actual: number }
+  | { code: "memoryTight" | "moeUnsupported" | "gpuUnavailable" | "cpuProfile" }
+  | { code: "layersOffloaded"; gpuLayers: number; totalLayers: number }
+  | { code: "moeOffloaded"; cpuLayers: number };
+
 export interface LaunchPlan {
   planId: string;
   modelId: string;
@@ -322,7 +347,7 @@ export interface LaunchPlan {
   provisional: boolean;
   force: boolean;
   warning: string | null;
-  reasons: string[];
+  reasons: PlanReason[];
   speedRange: SpeedRange | null;
 }
 

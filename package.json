@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && npm run check:chunks",
+    "check:chunks": "node scripts/check-chunks.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
     "app": "tauri dev"

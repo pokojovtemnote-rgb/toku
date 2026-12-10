@@ -1,3 +1,4 @@
+import { useConfirm } from "@/components/ConfirmProvider";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -114,6 +115,7 @@ export function Composer() {
   const workspaceRoot = useUi((s) => s.workspaceRoot);
   const chooseWorkspace = useUi((s) => s.chooseWorkspace);
   const workspaceBusy = useUi((s) => s.workspaceBusy);
+  const confirm = useConfirm();
   const sendChat = useUi((s) => s.sendChat);
   const abortChat = useUi((s) => s.abortChat);
   const streaming = useUi((s) => s.streaming);
@@ -314,14 +316,15 @@ export function Composer() {
       return;
     }
     if (!activeTarget) {
-      void sendChat(text, attachments);
+      void sendChat(text, attachments, confirm);
       return;
     }
-    setDraft("");
-    setComposing(false);
-    setAttachError(null);
-    void sendChat(text, attachments);
-    setAttachments([]);
+    void sendChat(text, attachments, confirm, () => {
+      setDraft((current) => current.trim() === text ? "" : current);
+      setComposing(false);
+      setAttachError(null);
+      setAttachments((current) => current === attachments ? [] : current);
+    });
   };
 
   return (

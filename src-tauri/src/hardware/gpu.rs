@@ -37,6 +37,9 @@ pub fn probe_all() -> Vec<super::GpuProbe> {
 }
 
 #[cfg(windows)]
+mod windows_memory;
+
+#[cfg(windows)]
 mod windows {
     use windows::core::Interface;
     use windows::Win32::Graphics::Dxgi::{
@@ -53,6 +56,7 @@ mod windows {
             Err(_) => return probes,
         };
 
+        let usage = super::windows_memory::sample();
         let mut index = 0u32;
         while let Ok(adapter) = unsafe { factory.EnumAdapters1(index) } {
             index += 1;
@@ -67,6 +71,10 @@ mod windows {
                 .to_string();
             let software = desc.VendorId == 0x1414 || name.contains("Basic Render");
 
+            let luid = desc.AdapterLuid;
+            let id = format!("luid_0x{:08x}_0x{:08x}", luid.HighPart as u32, luid.LowPart);
+            // DXGI describes the querying process. Use it as a conservative
+            // ceiling for a child launch, never as adapter-wide usage.
             let mut free_bytes = None;
             if let Ok(adapter3) = adapter.cast::<IDXGIAdapter3>() {
                 let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
@@ -74,7 +82,6 @@ mod windows {
                     adapter3.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info)
                 }
                 .is_ok()
-                    && info.Budget > 0
                 {
                     free_bytes = Some(info.Budget.saturating_sub(info.CurrentUsage));
                 }
@@ -87,13 +94,33 @@ mod windows {
                 dedicated_bytes: Some(desc.DedicatedVideoMemory as u64),
                 shared_bytes: Some(desc.SharedSystemMemory as u64),
                 free_bytes,
+                dedicated_used_bytes: usage.dedicated.get(&id).copied(),
+                shared_used_bytes: usage.shared.get(&id).copied(),
                 driver_version: None,
                 unified: false,
                 software,
-                hardware_id: Some(format!("pci:{:04x}:{:04x}", desc.VendorId, desc.DeviceId)),
+                hardware_id: Some(id),
             });
         }
 
+        super::windows_memory::fill_nvidia_fallback(&mut probes);
+        for gpu in &mut probes {
+            let (total, used) =
+                if gpu.dedicated_bytes.unwrap_or(0) >= crate::hardware::DISCRETE_VRAM_FLOOR {
+                    (gpu.dedicated_bytes, gpu.dedicated_used_bytes)
+                } else {
+                    (gpu.shared_bytes, gpu.shared_used_bytes)
+                };
+            let adapter_free = total
+                .zip(used)
+                .map(|(total, used)| total.saturating_sub(used));
+            gpu.free_bytes = match (gpu.free_bytes, adapter_free) {
+                (Some(process_headroom), Some(adapter_headroom)) => {
+                    Some(process_headroom.min(adapter_headroom))
+                }
+                (headroom, adapter_headroom) => headroom.or(adapter_headroom),
+            };
+        }
         probes
     }
 }
@@ -141,6 +168,10 @@ mod linux {
                     dedicated_bytes: total,
                     shared_bytes: None,
                     free_bytes: free,
+                    dedicated_used_bytes: total
+                        .zip(free)
+                        .map(|(total, free)| total.saturating_sub(free)),
+                    shared_used_bytes: None,
                     driver_version: Some(fields[3].to_string()),
                     unified: false,
                     software: false,
@@ -191,7 +222,11 @@ mod linux {
                 device_id: read_hex(&device.join("device")).unwrap_or(0) as u16,
                 dedicated_bytes: total,
                 shared_bytes: None,
-                free_bytes: total.map(|total| total.saturating_sub(used.unwrap_or(0))),
+                free_bytes: total
+                    .zip(used)
+                    .map(|(total, used)| total.saturating_sub(used)),
+                dedicated_used_bytes: used,
+                shared_used_bytes: None,
                 driver_version: None,
                 unified: false,
                 software: false,
@@ -262,6 +297,8 @@ mod macos {
                             dedicated_bytes: if unified { None } else { dedicated },
                             shared_bytes: if unified { dedicated } else { None },
                             free_bytes: None,
+                            dedicated_used_bytes: None,
+                            shared_used_bytes: None,
                             driver_version: item["spdisplays_metal"]
                                 .as_str()
                                 .map(|version| format!("Metal {version}")),

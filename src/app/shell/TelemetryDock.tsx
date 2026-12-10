@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { ipc } from "@/ipc/client";
+import type { ResourceSnapshot } from "@/ipc/contracts";
 import { motion } from "framer-motion";
 import { Copy, X } from "lucide-react";
 import { formatBytes } from "@/app/models/format";
 import { useModelName } from "@/app/models/useModelName";
 import { IconButton } from "@/components/IconButton";
-import { useT } from "@/i18n";
+import { useI18n, useT } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { spring } from "@/lib/motion";
 import { useUi } from "@/store/ui";
@@ -39,10 +41,12 @@ function Meter({
   label,
   used,
   total,
+  format = formatBytes,
 }: {
   label: string;
   used: number | null;
   total: number | null;
+  format?: (bytes: number) => string;
 }) {
   const percent =
     used !== null && total !== null && total > 0
@@ -53,9 +57,8 @@ function Meter({
       <div className="flex min-w-0 items-center justify-between gap-3 pr-1.5">
         <span className="text-[11.5px] text-ink-3">{label}</span>
         <span className="min-w-0 truncate font-mono text-[10.5px] tabular-nums text-ink-2">
-          {used !== null && total !== null
-            ? `${formatBytes(used)} / ${formatBytes(total)}`
-            : "— / —"}
+          {used === null ? "—" : format(used)}
+          {total === null ? null : " / " + format(total)}
         </span>
       </div>
       <div className="mt-1 h-[2px] overflow-hidden bg-surface-3">
@@ -107,6 +110,7 @@ function Sparkline({ samples }: { samples: number[] }) {
 
 export function TelemetryDock() {
   const t = useT();
+  const { locale } = useI18n();
   const open = useUi((s) => s.telemetryOpen);
   const setOpen = useUi((s) => s.setTelemetryOpen);
   const settings = useUi((s) => s.settings);
@@ -117,21 +121,37 @@ export function TelemetryDock() {
   const streaming = useUi((s) => s.streaming);
   const metrics = useUi((s) => s.metrics);
   const [copied, setCopied] = useState(false);
+  const [resources, setResources] = useState<ResourceSnapshot | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    let timer: number | undefined;
+    const sample = async () => {
+      const result = await ipc.resourceSnapshot().catch(() => null);
+      if (!active) return;
+      setResources(result);
+      timer = window.setTimeout(sample, 1000);
+    };
+    void sample();
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      setResources(null);
+    };
+  }, [open]);
 
   const liveSpeed = streaming?.tokPerSec ?? metrics.tokPerSec;
   const liveTtft = streaming?.firstTokenAtMs
     ? streaming.firstTokenAtMs - streaming.startedAtMs
     : metrics.ttftMs;
   const samples = metrics.samples;
-  const gpu = hardware?.gpus[0] ?? null;
-  const vramUsed =
-    gpu?.totalBytes != null && gpu.freeBytes != null
-      ? Math.max(0, gpu.totalBytes - gpu.freeBytes)
-      : null;
-  const ramUsed =
-    hardware != null
-      ? Math.max(0, hardware.ramTotalBytes - hardware.ramAvailableBytes)
-      : null;
+  const plan = engine.memoryPlan;
+  const adapterId = plan?.deviceId ?? hardware?.gpus[0]?.id;
+  const gpu = resources?.adapters.find((adapter) => adapter.id === adapterId)
+    ?? (adapterId ? null : resources?.adapters[0]);
+  const ctx = plan?.ctx ?? settings.ctxLimit;
+  const formatMiB = (bytes: number) => Math.round(bytes / 2 ** 20).toLocaleString(locale) + " MiB";
 
   return (
     <motion.aside
@@ -239,18 +259,31 @@ export function TelemetryDock() {
 
           <Section title={t("shell.resources")}>
             <Meter
-              label={t("common.vram")}
-              used={vramUsed}
-              total={gpu?.totalBytes ?? null}
+              label={t("shell.adapterDedicated")}
+              used={gpu?.dedicatedUsedBytes ?? null}
+              total={gpu?.dedicatedTotalBytes ?? null}
+              format={formatMiB}
+            />
+            <Meter
+              label={t("shell.adapterShared")}
+              used={gpu?.sharedUsedBytes ?? null}
+              total={gpu?.sharedTotalBytes ?? null}
+              format={formatMiB}
             />
             <Meter
               label={t("common.ram")}
-              used={ramUsed}
-              total={hardware?.ramTotalBytes ?? null}
+              used={resources?.ramUsedBytes ?? null}
+              total={resources?.ramTotalBytes ?? null}
             />
           </Section>
 
           <Section title={t("shell.launch")}>
+            {plan ? (
+              <>
+                <Row label={t("shell.planVram")} value={formatBytes(plan.requiredVramBytes)} />
+                <Row label={t("shell.planRam")} value={formatBytes(plan.requiredRamBytes)} />
+              </>
+            ) : null}
             <Row
               label={t("shell.backend")}
               value={
@@ -262,9 +295,9 @@ export function TelemetryDock() {
             <Row
               label={t("shell.context")}
               value={
-                settings.ctxLimit === null
+                ctx === null
                   ? t("common.auto")
-                  : settings.ctxLimit.toLocaleString("ru-RU")
+                  : ctx.toLocaleString(locale)
               }
             />
             <Row

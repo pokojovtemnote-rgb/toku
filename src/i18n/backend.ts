@@ -1,46 +1,33 @@
-import { getActiveLocale } from "./index";
+import type { PlanReason } from "@/ipc/contracts";
+import { getActiveLocale, tr } from "./index";
 
 const CYRILLIC = /[\u0400-\u04FF]/;
 
-/**
- * The Rust backend authors human-readable strings in Russian. In the English
- * UI we never surface them: known launch-plan reasons are re-rendered from
- * their ASCII anchors and numbers, everything else falls back to a neutral
- * English sentence. The Russian UI keeps the original backend text.
- */
-export function localizePlanReason(reason: string): string {
-  if (getActiveLocale() !== "en" || !CYRILLIC.test(reason)) return reason;
-
-  const ctx = reason.match(/ctx\s+(\d+)\s+.*?\s(\d+)/);
-  if (ctx) {
-    return `Context reduced from ${ctx[1]} to ${ctx[2]} to fit memory.`;
-  }
-
-  if (reason.includes("-n-cpu-moe")) {
-    return "The engine does not support -n-cpu-moe; GPU layers were reduced.";
-  }
-
-  if (reason.startsWith("VRAM:")) {
-    const layers = reason.match(/(\d+)\s+.*?\s(\d+)/);
-    if (layers) return `VRAM: ${layers[1]} of ${layers[2]} layers fit on the GPU.`;
-    return "VRAM is too small for the full GPU profile.";
-  }
-
-  if (reason.startsWith("MoE:")) {
-    const experts = reason.match(/MoE:\s*(\d+)/);
-    if (experts) {
-      return `MoE: ${experts[1]} expert layers on CPU (-ncmoe), the rest on GPU.`;
+export function localizePlanReason(reason: PlanReason): string {
+  switch (reason.code) {
+    case "contextReduced": {
+      const format = new Intl.NumberFormat(getActiveLocale());
+      return tr("models.planContextReduced", {
+        requested: format.format(reason.requested),
+        actual: format.format(reason.actual),
+      });
     }
-    return "MoE experts are offloaded to system RAM.";
+    case "memoryTight":
+      return tr("models.planMemoryTight");
+    case "moeUnsupported":
+      return tr("models.planMoeUnsupported");
+    case "gpuUnavailable":
+      return tr("models.planGpuUnavailable");
+    case "layersOffloaded":
+      return tr("models.planLayersOffloaded", {
+        gpuLayers: reason.gpuLayers,
+        totalLayers: reason.totalLayers,
+      });
+    case "moeOffloaded":
+      return tr("models.planMoeOffloaded", { cpuLayers: reason.cpuLayers });
+    case "cpuProfile":
+      return tr("models.planCpuProfile");
   }
-
-  if (reason.startsWith("RAM:")) {
-    const memory = reason.match(/([\d.]+)\s+.*?\s([\d.]+)/);
-    if (memory) return `RAM: ${memory[1]} GiB required, ${memory[2]} GiB available.`;
-    return "System RAM is not sufficient for this model.";
-  }
-
-  return "The launch plan was adjusted to fit the available memory.";
 }
 
 /** Neutral English text for a backend note that is only authored in Russian. */

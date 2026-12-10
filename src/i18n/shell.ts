@@ -1,4 +1,8 @@
 export const enShell = {
+  "shell.adapterDedicated": "Adapter dedicated",
+  "shell.adapterShared": "Adapter shared",
+  "shell.planVram": "Estimated VRAM",
+  "shell.planRam": "Estimated RAM",
   "shell.newChat": "New chat",
   "shell.newChatShortcut": "New chat ({key} N)",
   "shell.newChatHint": "New chat · {key} N",
@@ -122,6 +126,10 @@ export const enShell = {
 export type ShellKey = keyof typeof enShell;
 
 export const ruShell: Record<ShellKey, string> = {
+  "shell.adapterDedicated": "Выделенная память GPU",
+  "shell.adapterShared": "Общая память GPU",
+  "shell.planVram": "Оценка VRAM",
+  "shell.planRam": "Оценка RAM",
   "shell.newChat": "Новый чат",
   "shell.newChatShortcut": "Новый чат ({key} N)",
   "shell.newChatHint": "Новый чат · {key} N",

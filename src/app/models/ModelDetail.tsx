@@ -1,3 +1,5 @@
+import { useConfirm } from "@/components/ConfirmProvider";
+import { startModel } from "@/lib/startModel";
 import { useEffect, useState } from "react";
 import { AlertCircle, Play, Square } from "lucide-react";
 import { useT } from "@/i18n";
@@ -42,6 +44,7 @@ export function ModelDetail({
   onDeleted: () => void;
 }) {
   const t = useT();
+  const confirm = useConfirm();
   const engine = useUi((s) => s.engineStatus);
   const setEngineStatus = useUi((s) => s.setEngineStatus);
   const [plan, setPlan] = useState<LaunchPlan | null>(null);
@@ -78,7 +81,9 @@ export function ModelDetail({
     setBusy(true);
     setError(null);
     try {
-      setEngineStatus(await ipc.engineStart(model.id));
+      const status = await startModel(model.id, confirm);
+      if (!status) return;
+      setEngineStatus(status);
     } catch (cause) {
       const failure = toAppError(cause);
       setError(
@@ -214,7 +219,7 @@ export function ModelDetail({
               <ul className="mt-2 space-y-1">
                 {plan.reasons.map((reason) => (
                   <li
-                    key={reason}
+                    key={reason.code}
                     className="text-[10.5px] leading-relaxed text-ink-3"
                   >
                     {localizePlanReason(reason)}

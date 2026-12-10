@@ -25,8 +25,9 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let data_dir = match std::env::var_os("TOKU_DATA_DIR") {
-                Some(value) => std::path::PathBuf::from(value),
+            let data_dir_override = std::env::var_os("TOKU_DATA_DIR").map(std::path::PathBuf::from);
+            let data_dir = match &data_dir_override {
+                Some(value) => value.clone(),
                 None => app
                     .path()
                     .app_data_dir()
@@ -37,7 +38,8 @@ pub fn run() {
             skills::sync_builtins(&data_dir)?;
 
             let db = db::Db::open(&data_dir.join("toku.db"))?;
-            let secrets = std::sync::Arc::new(secrets::Keyring);
+            let isolated_path = data_dir_override.map(std::fs::canonicalize).transpose()?;
+            let secrets = std::sync::Arc::new(secrets::Keyring::new(isolated_path.as_deref()));
             if let Err(error) = db.migrate_hf_token(secrets.as_ref()) {
                 // The legacy value is retained for another startup if the vault is locked.
                 if error.code != "keyring_unavailable" {
@@ -65,6 +67,7 @@ pub fn run() {
             commands::engine::engine_launch,
             commands::engine::engine_stop,
             commands::hardware::detect_hardware,
+            commands::hardware::resource_snapshot,
             commands::models::gguf_inspect,
             commands::models::models_import,
             commands::models::models_list,

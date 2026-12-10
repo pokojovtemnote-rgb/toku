@@ -1,4 +1,10 @@
 export const enErrors = {
+  "errors.engineBusy": "The inference engine is busy.",
+  "errors.engineProbe": "Could not read the inference engine's capabilities.",
+  "errors.engineForceConfirmation": "The launch exceeds available memory and requires confirmation.",
+  "errors.invalidModelLayers": "The model has an invalid layer count.",
+  "errors.invalidModelMetadata": "The model metadata is missing its size or context length.",
+  "errors.modelProjectorMissing": "The model projector file is missing.",
   "errors.desktopOnly": "This action is available in the Toku desktop app.",
   "errors.generic": "Something went wrong. Please try again.",
   "errors.db": "Could not access the local database.",
@@ -21,6 +27,12 @@ export const enErrors = {
 export type ErrorKey = keyof typeof enErrors;
 
 export const ruErrors: Record<ErrorKey, string> = {
+  "errors.engineBusy": "Движок инференса занят.",
+  "errors.engineProbe": "Не удалось определить возможности движка инференса.",
+  "errors.engineForceConfirmation": "Для запуска не хватает свободной памяти. Требуется подтверждение.",
+  "errors.invalidModelLayers": "У модели некорректное число слоёв.",
+  "errors.invalidModelMetadata": "В метаданных модели нет размера весов или длины контекста.",
+  "errors.modelProjectorMissing": "Файл проектора модели отсутствует.",
   "errors.desktopOnly": "Это действие доступно в приложении Toku.",
   "errors.generic": "Что-то пошло не так. Попробуйте ещё раз.",
   "errors.db": "Не удалось получить доступ к локальной базе данных.",

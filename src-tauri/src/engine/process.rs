@@ -13,7 +13,10 @@ use tokio::task::JoinHandle;
 use tokio::time::{self, Instant};
 use uuid::Uuid;
 
-use super::{engine_error, now_ms, EngineInstall, EngineLaunchReq, EngineState, EngineStatus};
+use super::{
+    engine_error, now_ms, EngineInstall, EngineLaunchReq, EngineMemoryPlan, EngineState,
+    EngineStatus,
+};
 use crate::error::{AppError, AppResult};
 
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(120);
@@ -40,6 +43,7 @@ pub(crate) struct LaunchConfig {
     pub model_id: Option<String>,
     pub args: Vec<String>,
     pub mmproj: Option<PathBuf>,
+    pub memory_plan: Option<EngineMemoryPlan>,
 }
 
 #[derive(Default)]
@@ -145,6 +149,7 @@ impl EngineRuntime {
                     "--jinja".into(),
                 ],
                 mmproj: None,
+                memory_plan: None,
             },
             on_status,
         )
@@ -183,6 +188,7 @@ impl EngineRuntime {
             model_id: req.model_id.clone(),
             run_id: Some(Uuid::new_v4().simple().to_string()),
             started_at_ms: Some(now_ms()),
+            memory_plan: req.memory_plan.clone(),
             ..installed.clone()
         };
         state.status = status.clone();

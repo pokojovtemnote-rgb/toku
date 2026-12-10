@@ -1,3 +1,5 @@
+import { useConfirm } from "@/components/ConfirmProvider";
+import { startModel } from "@/lib/startModel";
 import { useEffect, useState } from "react";
 import { Check, Pause, Play, X } from "lucide-react";
 import { useT } from "@/i18n";
@@ -46,6 +48,7 @@ const RECOMMENDED_KEYS: Record<
 
 export function RecommendedStrip() {
   const t = useT();
+  const confirm = useConfirm();
   const [items, setItems] = useState<RecommendedModel[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [engineBusy, setEngineBusy] = useState(false);
@@ -138,7 +141,8 @@ export function RecommendedStrip() {
     setEngineBusy(true);
     setError(null);
     try {
-      const status = await ipc.engineStart(model.id);
+      const status = await startModel(model.id, confirm);
+      if (!status) return;
       setSelectedModel(model.id);
       setEngineStatus(status);
     } catch (cause) {

@@ -1,3 +1,5 @@
+import { useConfirm } from "@/components/ConfirmProvider";
+import { startModel } from "@/lib/startModel";
 import { useEffect, useId, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -21,6 +23,7 @@ const SECTION_LABEL =
 
 export function ModelSelector() {
   const t = useT();
+  const confirm = useConfirm();
   const hintAt = useUi((s) => s.modelHintAt);
   const models = useUi((s) => s.models);
   const providers = useUi((s) => s.providers);
@@ -130,15 +133,12 @@ export function ModelSelector() {
     setBusy({ action: "start", id });
     setError(null);
     try {
-      if (
-        status.modelId !== id &&
-        (status.state === "ready" ||
-          status.state === "starting" ||
-          status.state === "stopping")
-      ) {
+      const replacing = status.modelId !== id &&
+        (status.state === "ready" || status.state === "starting" || status.state === "stopping");
+      const next = await startModel(id, confirm, replacing ? async () => {
         setEngineStatus(await ipc.engineStop());
-      }
-      const next = await ipc.engineStart(id);
+      } : undefined);
+      if (!next) return;
       setSelectedModel(id);
       setEngineStatus(next);
       setExpanded(false);

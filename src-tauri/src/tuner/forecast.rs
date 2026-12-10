@@ -1,5 +1,5 @@
 //! Rough speed forecast. Only produced when there is a measured baseline or a
-//! memory bandwidth to divide by; otherwise the UI says «Скорость после прогрева».
+//! memory bandwidth to divide by; otherwise the UI says that speed is available after warm-up.
 
 use serde::Serialize;
 
