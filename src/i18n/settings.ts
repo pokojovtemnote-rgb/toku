@@ -1,4 +1,10 @@
 export const enSettings = {
+  "settings.update.auto": "Check for updates automatically",
+  "settings.update.check": "Check now",
+  "settings.update.current": "You have the latest version.",
+  "settings.update.available": "Version {version} is available.",
+  "settings.update.offline": "Could not check for updates.",
+  "settings.update.open": "Open release",
   "settings.desktop.section": "Window and shortcuts",
   "settings.desktop.hotkey": "Global shortcut",
   "settings.desktop.hotkeyDesc": "Show or hide Toku from any app.",
@@ -212,6 +218,12 @@ export const enSettings = {
 export type SettingsKey = keyof typeof enSettings;
 
 export const ruSettings: Record<SettingsKey, string> = {
+  "settings.update.auto": "Проверять обновления автоматически",
+  "settings.update.check": "Проверить сейчас",
+  "settings.update.current": "Установлена последняя версия.",
+  "settings.update.available": "Доступна версия {version}.",
+  "settings.update.offline": "Не удалось проверить обновления.",
+  "settings.update.open": "Открыть релиз",
   "settings.desktop.section": "Окно и горячие клавиши",
   "settings.desktop.hotkey": "Глобальная горячая клавиша",
   "settings.desktop.hotkeyDesc": "Показывает или скрывает Toku из любого приложения.",

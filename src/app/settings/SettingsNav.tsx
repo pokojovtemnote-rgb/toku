@@ -1,3 +1,4 @@
+import { useUpdates } from "@/store/updates";
 import { motion, useReducedMotion } from "framer-motion";
 import {
   Cloud,
@@ -124,6 +125,7 @@ export function SettingsNav({
 }) {
   const t = useT();
   const reduced = useReducedMotion();
+  const updateAvailable = useUpdates((state) => state.result?.available);
 
   return (
     <nav
@@ -169,6 +171,7 @@ export function SettingsNav({
                 />
               </span>
               <span className="relative truncate">{t(item.labelKey)}</span>
+              {item.id === "about" && updateAvailable ? <span className="size-1.5 rounded-full bg-accent" /> : null}
             </button>
           );
         })}

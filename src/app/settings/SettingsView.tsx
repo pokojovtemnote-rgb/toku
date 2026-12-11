@@ -1,3 +1,5 @@
+import { useUpdates } from "@/store/updates";
+import { ScanModels } from "@/app/models/ScanModels";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ExternalLink, FolderOpen, X } from "lucide-react";
@@ -95,6 +97,7 @@ export function SettingsView() {
   const settings = useUi((s) => s.settings);
   const setSettings = useUi((s) => s.setSettings);
   const hardware = useUi((s) => s.hardware);
+  const updates = useUpdates();
   const workspaceRoot = useUi((s) => s.workspaceRoot);
   const workspaceBusy = useUi((s) => s.workspaceBusy);
   const chooseWorkspace = useUi((s) => s.chooseWorkspace);
@@ -436,6 +439,7 @@ export function SettingsView() {
 
               {section === "engine" ? (
                 <>
+                  <ScanModels />
                   <SettingsCard label={t("settings.section.hardware")}>
                     <HardwarePanel report={hardware} />
                   </SettingsCard>
@@ -647,6 +651,11 @@ export function SettingsView() {
 
               {section === "about" ? (
                 <SettingsCard>
+                  <SettingRow title={t("settings.update.auto")}><SettingsSwitch label={t("settings.update.auto")} checked={settings.autoUpdateCheck} onChange={(value) => save({ autoUpdateCheck: value })} /></SettingRow>
+                  <SettingRow title={updates.failed ? t("settings.update.offline") : updates.result?.available ? t("settings.update.available", { version: updates.result.version }) : updates.result ? t("settings.update.current") : t("common.loading")}>
+                    <button type="button" disabled={updates.busy} onClick={() => void updates.check(true)} className={ACTION_BUTTON}>{t("settings.update.check")}</button>
+                    {updates.result?.available ? <a href={updates.result.url} target="_blank" rel="noreferrer" className={ACTION_BUTTON}>{t("settings.update.open")}</a> : null}
+                  </SettingRow>
                   <SettingValueRow
                     label={t("common.version")}
                     value={info?.version ?? APP_VERSION}

@@ -151,13 +151,14 @@ mod tests {
     #[test]
     fn new_edits_evict_the_oldest_rollback_record() {
         let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().canonicalize().unwrap();
         let state = ToolState::default();
         let mut ids = Vec::new();
         for index in 0..129 {
-            let root = files::Workspace::open(dir.path()).unwrap();
+            let root = files::Workspace::open(&workspace).unwrap();
             let edit = root.create(&format!("edit-{index}.txt"), "data").unwrap();
             ids.push(edit.id.clone());
-            state.apply(dir.path(), root, edit).unwrap();
+            state.apply(&workspace, root, edit).unwrap();
         }
         assert_eq!(state.rollback(&ids[0]).unwrap_err().code, "edit_not_found");
         assert!(dir.path().join("edit-0.txt").exists());

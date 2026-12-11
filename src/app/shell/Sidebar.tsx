@@ -1,3 +1,4 @@
+import { useUpdates } from "@/store/updates";
 import { useState } from "react";
 import { motion } from "framer-motion";
 import {
@@ -75,6 +76,7 @@ function NavItem({
 
 export function Sidebar() {
   const t = useT();
+  const updateAvailable = useUpdates((state) => state.result?.available);
   const confirm = useConfirm();
   const [query, setQuery] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -306,6 +308,7 @@ export function Sidebar() {
           >
             <Settings size={14} strokeWidth={1.7} className="shrink-0 text-ink-3" />
             <span className="truncate">{t("shell.nav.settings")}</span>
+            {updateAvailable ? <span className="size-1.5 rounded-full bg-accent" /> : null}
           </button>
         </div>
       </div>

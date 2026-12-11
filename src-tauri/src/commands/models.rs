@@ -38,6 +38,35 @@ pub async fn models_import(
 }
 
 #[tauri::command]
+pub async fn models_scan(
+    folder: Option<PathBuf>,
+    state: State<'_, AppState>,
+) -> AppResult<Vec<LocalModel>> {
+    let registered = state.db.models()?;
+    tokio::task::spawn_blocking(move || crate::models::scan::scan(folder, registered))
+        .await
+        .map_err(|error| AppError::internal(error.to_string()))
+}
+
+#[tauri::command]
+pub async fn models_link(
+    paths: Vec<PathBuf>,
+    folder: Option<PathBuf>,
+    state: State<'_, AppState>,
+) -> AppResult<Vec<LocalModel>> {
+    let registered = state.db.models()?;
+    let found = tokio::task::spawn_blocking(move || crate::models::scan::scan(folder, registered))
+        .await
+        .map_err(|error| AppError::internal(error.to_string()))?;
+    let selected: std::collections::HashSet<_> = paths.into_iter().collect();
+    state.db.save_models(
+        found
+            .into_iter()
+            .filter(|model| selected.contains(&model.path))
+            .collect(),
+    )
+}
+#[tauri::command]
 pub fn models_list(state: State<'_, AppState>) -> AppResult<Vec<LocalModel>> {
     state.db.models()
 }

@@ -155,6 +155,7 @@ export interface Settings {
   uiScale: UiScale;
   language: "en" | "ru" | null;
   webImages: boolean;
+  autoUpdateCheck: boolean;
 }
 
 export interface AppErrorPayload {
@@ -174,6 +175,7 @@ export const DEFAULT_SETTINGS: Settings = {
   uiScale: "normal",
   language: null,
   webImages: true,
+  autoUpdateCheck: true,
 };
 
 export type FitStatus =
@@ -226,7 +228,7 @@ export interface DeleteReport {
   stoppedEngine: boolean;
 }
 
-export type ModelSource = "local" | "huggingface";
+export type ModelSource = "local" | "huggingface" | "external:lmstudio" | "external:ollama" | "external:folder";
 export type ModelKind = "dense" | "moe";
 
 export interface GgufMetadata {
@@ -260,7 +262,7 @@ export interface LocalModel {
   mmprojPath: string | null;
   source: ModelSource;
   sourceRepo: string | null;
-  status: "ready";
+  status: "ready" | "unavailable";
   metadata: GgufMetadata;
   createdAtMs: number;
 }

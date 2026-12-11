@@ -79,7 +79,7 @@ impl Db {
         let tx = connection.transaction()?;
         let model = load_model(&tx, id)?;
         let mut report = DeleteReport::default();
-        if delete_files {
+        if delete_files && !model.source.starts_with("external:") {
             let mut pending = model_paths(&model)
                 .flat_map(|path| {
                     [
@@ -199,7 +199,7 @@ fn remove_file_entry(
 }
 
 fn decode_model(row: &Row<'_>) -> rusqlite::Result<LocalModel> {
-    Ok(LocalModel {
+    let mut model = LocalModel {
         id: row.get(0)?,
         name: row.get(1)?,
         architecture: row.get(2)?,
@@ -213,7 +213,13 @@ fn decode_model(row: &Row<'_>) -> rusqlite::Result<LocalModel> {
         status: row.get(10)?,
         metadata: decode(row, 11)?,
         created_at_ms: decode_unsigned(row, 12)?,
-    })
+    };
+    if model.source.starts_with("external:")
+        && (!model.path.is_file() || model.split_paths.iter().any(|path| !path.is_file()))
+    {
+        model.status = "unavailable".into();
+    }
+    Ok(model)
 }
 
 fn decode_unsigned(row: &Row<'_>, index: usize) -> rusqlite::Result<u64> {
@@ -328,6 +334,21 @@ mod tests {
         assert_eq!(upgraded.source, "huggingface");
     }
 
+    #[test]
+    fn external_models_cannot_delete_files() {
+        let dir = tempdir();
+        let db = Db::open(&dir.path().join("app.db")).unwrap();
+        let mut model = model_at(&dir.path().join("model.gguf"));
+        model.source = "external:folder".into();
+        let path = model.path.clone();
+        let contents = fs::read(&path).unwrap();
+        db.save_models(vec![model.clone()]).unwrap();
+        let report = db.delete_model(&model.id, true).unwrap();
+        assert!(report.verified_deleted);
+        assert_eq!(report.freed_bytes, 0);
+        assert_eq!(fs::read(path).unwrap(), contents);
+        assert!(db.models().unwrap().is_empty());
+    }
     #[test]
     fn deletion_without_files_preserves_disk() {
         let dir = tempdir();

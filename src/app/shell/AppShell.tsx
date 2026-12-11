@@ -1,3 +1,4 @@
+import { useUpdates } from "@/store/updates";
 import { lazy, Suspense, useDeferredValue, useEffect, useState } from "react";
 import { ipc, isTauri } from "@/ipc/client";
 import { desktop } from "@/ipc/desktop";
@@ -37,6 +38,7 @@ export function AppShell() {
   const setEngineStatus = useUi((s) => s.setEngineStatus);
   const [settingsReady, setSettingsReady] = useState(false);
   const [focusRequested, setFocusRequested] = useState(false);
+  useEffect(() => { if (settingsReady) { if (settings.autoUpdateCheck) void useUpdates.getState().check(false); else void useUpdates.getState().restore(); } }, [settingsReady, settings.autoUpdateCheck]);
 
   useEffect(() => {
     let alive = true;

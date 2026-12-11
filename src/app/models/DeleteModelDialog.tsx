@@ -122,11 +122,11 @@ export function DeleteModelDialog({
                 </div>
               ) : (
                 <>
-                  <p className="text-[11.5px] leading-relaxed text-ink-3">
+                  {!model.source.startsWith("external:") ? <p className="text-[11.5px] leading-relaxed text-ink-3">
                     {t("models.deleteBody", {
                       size: formatBytes(model.sizeBytes),
                     })}
-                  </p>
+                  </p> : null}
                   {error ? (
                     <div className="mt-2 flex items-start gap-1.5 text-[11.5px] leading-relaxed text-[#DC2626]">
                       <AlertCircle size={13} className="mt-0.5 shrink-0" />
@@ -134,7 +134,7 @@ export function DeleteModelDialog({
                     </div>
                   ) : null}
                   <div className="mt-4 flex flex-col gap-1.5">
-                    <button
+                    {!model.source.startsWith("external:") ? <button
                       type="button"
                       disabled={busy}
                       onClick={() => run(true)}
@@ -149,7 +149,7 @@ export function DeleteModelDialog({
                         : t("models.deleteFiles", {
                             size: formatBytes(model.sizeBytes),
                           })}
-                    </button>
+                    </button> : null}
                     <button
                       type="button"
                       disabled={busy}

@@ -141,7 +141,7 @@ export function ModelDetail({
           <button
             type="button"
             onClick={isRunning ? stop : launch}
-            disabled={busy || engine.state === "starting" || engine.state === "stopping"}
+            disabled={busy || model.status === "unavailable" || engine.state === "starting" || engine.state === "stopping"}
             className={cn(
               "flex h-7 items-center gap-1.5 rounded px-2.5 text-[11.5px] transition-colors disabled:opacity-50",
               isRunning

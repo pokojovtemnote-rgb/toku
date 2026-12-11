@@ -1,4 +1,5 @@
 mod import;
+pub mod scan;
 
 use std::path::PathBuf;
 

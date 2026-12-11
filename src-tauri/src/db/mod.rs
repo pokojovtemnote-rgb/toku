@@ -33,6 +33,7 @@ pub struct Settings {
     pub ui_scale: String,
     pub language: Option<String>,
     pub web_images: bool,
+    pub auto_update_check: bool,
 }
 
 impl Default for Settings {
@@ -49,6 +50,7 @@ impl Default for Settings {
             ui_scale: "normal".into(),
             language: None,
             web_images: true,
+            auto_update_check: true,
         }
     }
 }

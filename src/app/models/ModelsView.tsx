@@ -16,6 +16,7 @@ import { spring } from "@/lib/motion";
 import { useUi } from "@/store/ui";
 import { HfDetail, isLowQuantModel } from "./HfDetail";
 import { ModelDetail } from "./ModelDetail";
+import { ScanModels } from "./ScanModels";
 import { ModelBrandIcon } from "./ModelBrandIcon";
 import { RecommendedStrip } from "./RecommendedStrip";
 import {
@@ -98,6 +99,8 @@ function InstalledRow({
               <AlertTriangle size={9} strokeWidth={2.2} />
             </span>
           ) : null}
+          {model.status === "unavailable" ? <span className="text-[10px] text-ink-3">{t("models.unavailable")}</span> : null}
+          {model.source.startsWith("external:") ? <span className="text-[10px] text-ink-3">{t(model.source === "external:lmstudio" ? "models.source.lmstudio" : model.source === "external:ollama" ? "models.source.ollama" : "models.source.folder")}</span> : null}
           {running ? (
             <span className="shrink-0 text-[10px] text-accent">
               {t("models.running")}
@@ -500,6 +503,7 @@ export function ModelsView() {
             </div>
           ) : null}
 
+          <ScanModels />
           {installed.length > 0 ? (
             <>
               <div className="sticky top-0 z-10 flex h-7 items-center justify-between border-b border-line bg-canvas px-6 text-[10.5px] text-ink-3">

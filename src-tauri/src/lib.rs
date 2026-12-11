@@ -18,6 +18,7 @@ mod state;
 mod tool_tests;
 mod tools;
 pub mod tuner;
+mod updates;
 
 use tauri::Manager;
 
@@ -74,6 +75,8 @@ pub fn run() {
             commands::models::gguf_inspect,
             commands::models::models_import,
             commands::models::models_list,
+            commands::models::models_scan,
+            commands::models::models_link,
             commands::models::models_delete,
             commands::models::hf_search,
             commands::models::hf_repo_files,
@@ -89,6 +92,8 @@ pub fn run() {
             desktop::desktop_set_tray_labels,
             desktop::desktop_quit,
             pdf::pdf_extract,
+            updates::check_updates,
+            updates::cached_updates,
             commands::settings::settings_get,
             commands::settings::settings_set,
             commands::providers::hf_token_status,

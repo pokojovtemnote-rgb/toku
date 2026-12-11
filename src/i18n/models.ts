@@ -1,4 +1,12 @@
 export const enModels = {
+  "models.source.lmstudio": "LM Studio",
+  "models.source.ollama": "Ollama",
+  "models.source.folder": "Folder",
+  "models.unavailable": "File unavailable",
+  "models.scan": "Scan local models",
+  "models.scanFolder": "Choose folder",
+  "models.scanEmpty": "No new models found.",
+  "models.scanImport": "Add selected models",
   "models.forceTitle": "Start with limited memory?",
   "models.forceStart": "Start anyway",
   "models.planContextReduced": "Context reduced from {requested} to {actual} to fit memory.",
@@ -145,6 +153,14 @@ export const enModels = {
 export type ModelsKey = keyof typeof enModels;
 
 export const ruModels: Record<ModelsKey, string> = {
+  "models.source.lmstudio": "LM Studio",
+  "models.source.ollama": "Ollama",
+  "models.source.folder": "Папка",
+  "models.unavailable": "Файл недоступен",
+  "models.scan": "Найти локальные модели",
+  "models.scanFolder": "Выбрать папку",
+  "models.scanEmpty": "Новых моделей не найдено.",
+  "models.scanImport": "Добавить выбранные модели",
   "models.forceTitle": "Запустить при нехватке памяти?",
   "models.forceStart": "Всё равно запустить",
   "models.planContextReduced": "Контекст уменьшен с {requested} до {actual} с учётом доступной памяти.",
