@@ -1,6 +1,7 @@
 mod chat;
 mod commands;
 mod db;
+mod desktop;
 mod download;
 pub mod engine;
 pub mod error;
@@ -8,6 +9,7 @@ pub mod gguf;
 pub mod hardware;
 mod hf;
 pub mod models;
+mod pdf;
 mod providers;
 mod secrets;
 mod skills;
@@ -56,6 +58,7 @@ pub fn run() {
                 chat: chat::ChatRuntime::default(),
                 tools: tools::ToolState::default(),
             });
+            desktop::initialize(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -81,6 +84,11 @@ pub fn run() {
             commands::models::download_cancel,
             commands::models::model_plan,
             commands::models::engine_start,
+            desktop::desktop_settings_get,
+            desktop::desktop_settings_set,
+            desktop::desktop_set_tray_labels,
+            desktop::desktop_quit,
+            pdf::pdf_extract,
             commands::settings::settings_get,
             commands::settings::settings_set,
             commands::providers::hf_token_status,
@@ -112,22 +120,8 @@ pub fn run() {
             commands::skills::skills_set_enabled,
             commands::skills::skills_import,
         ])
-        .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::Destroyed) {
-                if let Some(state) = window.try_state::<AppState>() {
-                    state.chat.close_window(window.label());
-                }
-            }
-        })
+        .on_window_event(desktop::window_event)
         .build(tauri::generate_context!())
         .expect("error while building Toku")
-        .run(|app, event| {
-            if matches!(event, tauri::RunEvent::Exit) {
-                if let Some(state) = app.try_state::<AppState>() {
-                    tauri::async_runtime::block_on(async {
-                        tokio::join!(state.engine.shutdown(), state.chat.shutdown());
-                    });
-                }
-            }
-        });
+        .run(desktop::run_event);
 }

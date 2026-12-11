@@ -195,6 +195,7 @@ export const useUi = create<UiState>((set, get) => {
   let workspaceRequest = 0;
   let providersRequest = 0;
   let preparingTarget = false;
+  let awaitingPdfConsent = false;
 
   const settleTools = (streamId: string) => {
     set((state) => ({
@@ -264,6 +265,32 @@ export const useUi = create<UiState>((set, get) => {
     }
   };
 
+  const approvePdf = async (
+    target: ModelTarget,
+    turns: ReadonlyArray<Pick<ChatTurn, "attachments">>,
+    confirm: ConfirmFn,
+    approvedProviderId?: string | null,
+  ): Promise<string | null | false> => {
+    if (target.kind !== "provider" ||
+        !turns.some((turn) => turn.attachments?.some((attachment) => attachment.kind === "pdf"))) {
+      return null;
+    }
+    if (approvedProviderId === target.providerId) return approvedProviderId;
+    if (awaitingPdfConsent) return false;
+    awaitingPdfConsent = true;
+    try {
+      const accepted = await confirm({
+        title: tr("chat.pdf.cloudTitle", { provider: target.providerName }),
+        description: tr("chat.pdf.cloudDescription"),
+        confirmLabel: tr("chat.send"),
+        initialFocus: "cancel",
+      });
+      return accepted ? target.providerId : false;
+    } finally {
+      awaitingPdfConsent = false;
+    }
+  };
+
   const submit = async (
     turns: ChatTurn[],
     display: {
@@ -274,6 +301,7 @@ export const useUi = create<UiState>((set, get) => {
     },
     confirm: ConfirmFn,
     onAccepted?: () => void,
+    approvedProviderId?: string | null,
   ): Promise<boolean> => {
     const state = get();
     const target = state.activeTarget;
@@ -281,12 +309,18 @@ export const useUi = create<UiState>((set, get) => {
       set({ modelHintAt: Date.now() });
       return false;
     }
-    if (state.streaming || !(await prepareTarget(target, confirm))) return false;
+    if (state.streaming) return false;
+    const confirmPdfProviderId = await approvePdf(target, turns, confirm, approvedProviderId);
+    if (confirmPdfProviderId === false || !(await prepareTarget(target, confirm))) return false;
     const current = get();
     if (current.streaming || current.activeChatId !== state.activeChatId || current.activeTarget !== target) {
       return false;
     }
-    onAccepted?.();
+    // PDF context validation can reject before the backend accepts the turn.
+    // Keep the composer and its draft intact until the start event in that case.
+    const deferComposer = Boolean(onAccepted && display.appendUser &&
+      display.attachments.some((attachment) => attachment.kind === "pdf"));
+    if (!deferComposer) onAccepted?.();
     const streamId = crypto.randomUUID();
     const assistantId = `local-assistant-${streamId}`;
     const userId = `local-user-${streamId}`;
@@ -326,12 +360,13 @@ export const useUi = create<UiState>((set, get) => {
       createdAtMs: createdAtMs + 1,
     };
 
+    const pendingMessages = (messages: ChatMessage[]) => [
+      ...messages,
+      ...(display.appendUser ? [optimisticUser] : []),
+      optimisticAssistant,
+    ];
     set((current) => ({
-      messages: [
-        ...current.messages,
-        ...(display.appendUser ? [optimisticUser] : []),
-        optimisticAssistant,
-      ],
+      messages: deferComposer ? current.messages : pendingMessages(current.messages),
       chatError: null,
       modelHintAt: 0,
       streaming: {
@@ -361,6 +396,7 @@ export const useUi = create<UiState>((set, get) => {
         return;
       }
       if (event.type === "start") {
+        if (deferComposer) onAccepted?.();
         set((current) => ({
           activeChatId: event.conversationId,
           skillsByChat:
@@ -373,7 +409,7 @@ export const useUi = create<UiState>((set, get) => {
                   [event.conversationId, current.skillsByChat[""] ?? []],
                 ]) as Record<string, string[]>)
               : current.skillsByChat,
-          messages: current.messages.map((message) =>
+          messages: (deferComposer ? pendingMessages(current.messages) : current.messages).map((message) =>
             message.id === userId
               ? { ...message, id: event.userMessageId, conversationId: event.conversationId }
               : message.id === assistantId
@@ -501,20 +537,14 @@ export const useUi = create<UiState>((set, get) => {
       if (event.type === "error") {
         set((current) => {
           const messages = [...current.messages];
-          let lastAssistant = -1;
-          for (let index = messages.length - 1; index >= 0; index -= 1) {
-            if (messages[index]?.role === "assistant") {
-              lastAssistant = index;
-              break;
-            }
-          }
-          const message = lastAssistant >= 0 ? messages[lastAssistant] : undefined;
+          const assistantIndex = messages.findIndex((message) => message.id === active.assistantId);
+          const message = messages[assistantIndex];
           if (
             message &&
             isBlankAssistant(message) &&
             !current.toolSteps.some((step) => step.messageId === message.id)
           ) {
-            messages.splice(lastAssistant, 1);
+            messages.splice(assistantIndex, 1);
           }
           return {
             streaming: null,
@@ -523,7 +553,7 @@ export const useUi = create<UiState>((set, get) => {
               message:
                 event.code === "output_loop"
                   ? tr("errors.outputLoop")
-                  : event.message,
+                  : toAppError(event).message,
               retryable: event.retryable,
             },
             messages,
@@ -539,6 +569,7 @@ export const useUi = create<UiState>((set, get) => {
           conversationId: get().activeChatId,
           target,
           messages: turns,
+          confirmPdfProviderId,
           temperature: null,
           maxTokens: null,
           tools: { ...state.tools },
@@ -751,7 +782,7 @@ export const useUi = create<UiState>((set, get) => {
 
     sendChat: async (text, attachments, confirm, onAccepted) => {
       const trimmed = text.trim();
-      if (!trimmed) return false;
+      if (!trimmed && attachments.length === 0) return false;
       const target = get().activeTarget;
       if (!target) {
         set({ modelHintAt: Date.now() });
@@ -805,7 +836,7 @@ export const useUi = create<UiState>((set, get) => {
       if (trailing?.role === "user") {
         // A failed attempt leaves the user turn without a reply. Retry that
         // turn instead of regenerating an older assistant message.
-        if (!trailing.content.trim()) return false;
+        if (!trailing.content.trim() && trailing.attachments.length === 0) return false;
         return submit(turns, {
           userText: trailing.content,
           attachments: trailing.attachments,
@@ -884,7 +915,10 @@ export const useUi = create<UiState>((set, get) => {
       const conversationId = state.activeChatId;
       const target = state.activeTarget;
       if (!conversationId || !target || state.streaming) return false;
-      if (!(await prepareTarget(target, confirm))) return false;
+      const index = state.messages.findIndex((message) => message.id === id && message.role === "user");
+      if (index < 0) return false;
+      const approved = await approvePdf(target, state.messages.slice(0, index + 1), confirm);
+      if (approved === false || !(await prepareTarget(target, confirm))) return false;
       const current = get();
       if (current.streaming || current.activeChatId !== conversationId || current.activeTarget !== target) {
         return false;
@@ -892,7 +926,8 @@ export const useUi = create<UiState>((set, get) => {
       try {
         const detail = await ipc.chatEditMessage(conversationId, id, content);
         const edited = detail.messages.find((message) => message.id === id);
-        if (!edited || edited.role !== "user") return false;
+        if (!edited || edited.role !== "user" ||
+            get().activeChatId !== conversationId || get().activeTarget !== target) return false;
         const turns: ChatTurn[] = detail.messages.map((message) => ({
           role: message.role,
           content: message.content,
@@ -909,7 +944,7 @@ export const useUi = create<UiState>((set, get) => {
           attachments: edited.attachments,
           createdAtMs: edited.createdAtMs,
           appendUser: false,
-        }, confirm);
+        }, confirm, undefined, approved);
       } catch (cause) {
         set({ chatError: toAppError(cause) });
         return false;

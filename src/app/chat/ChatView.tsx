@@ -7,6 +7,7 @@ import { useT } from "@/i18n";
 import type { ChatMessage } from "@/ipc/contracts";
 import { useUi, type ToolStep } from "@/store/ui";
 import { Composer } from "./Composer";
+import { PdfChip } from "./PdfChip";
 import { EmptyState } from "./EmptyState";
 import { Markdown } from "./Markdown";
 import { ReasoningBlock } from "./ReasoningBlock";
@@ -235,6 +236,8 @@ function UserRow({
                     alt={attachment.name}
                     className="h-16 w-16 rounded border border-line object-cover"
                   />
+                ) : attachment.kind === "pdf" ? (
+                  <PdfChip key={attachment.id} attachment={attachment} />
                 ) : (
                   <span
                     key={attachment.id}

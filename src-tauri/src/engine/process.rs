@@ -81,12 +81,14 @@ impl EngineRuntime {
         ready_endpoint(&state)
     }
 
-    pub(crate) async fn local_endpoint_for(&self, model_id: &str) -> Option<(u16, String)> {
+    pub(crate) async fn local_endpoint_for(&self, model_id: &str) -> Option<(u16, String, u32)> {
         let state = self.state.lock().await;
         if state.status.model_id.as_deref() != Some(model_id) {
             return None;
         }
-        ready_endpoint(&state)
+        let (port, token) = ready_endpoint(&state)?;
+        let context = state.status.memory_plan.as_ref()?.ctx;
+        Some((port, token, context))
     }
 
     pub(crate) async fn shutdown(&self) {

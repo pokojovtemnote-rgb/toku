@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::process::Stdio;
 use std::time::Duration;
+use tokio::sync::OwnedRwLockReadGuard;
 
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -68,8 +69,19 @@ impl Record {
         format!("mcp:{}", self.config.id)
     }
 
-    pub(crate) async fn connect(&self, token: Option<&str>) -> AppResult<Session> {
-        Session::open(&self.config, token, &self.env, &self.headers).await
+    pub(crate) async fn connect(
+        &self,
+        token: Option<&str>,
+        operation: OwnedRwLockReadGuard<()>,
+    ) -> AppResult<Session> {
+        Session::open(
+            &self.config,
+            token,
+            &self.env,
+            &self.headers,
+            Some(operation),
+        )
+        .await
     }
 
     pub(crate) fn validate(&self) -> AppResult<()> {
@@ -196,12 +208,13 @@ struct StdioSession {
 pub(crate) struct Session {
     inner: Inner,
     next_id: u64,
+    operation: Option<OwnedRwLockReadGuard<()>>,
 }
 
 impl Session {
     #[cfg(test)]
     pub(crate) async fn connect(config: &Config, token: Option<&str>) -> AppResult<Self> {
-        Self::open(config, token, &BTreeMap::new(), &BTreeMap::new()).await
+        Self::open(config, token, &BTreeMap::new(), &BTreeMap::new(), None).await
     }
 
     async fn open(
@@ -209,6 +222,7 @@ impl Session {
         token: Option<&str>,
         env: &BTreeMap<String, String>,
         headers: &BTreeMap<String, String>,
+        operation: Option<OwnedRwLockReadGuard<()>>,
     ) -> AppResult<Self> {
         config.validate()?;
         let inner = match config.transport {
@@ -255,7 +269,11 @@ impl Session {
                 }
             }
         };
-        let mut session = Self { inner, next_id: 1 };
+        let mut session = Self {
+            inner,
+            next_id: 1,
+            operation,
+        };
         let initialized = session
             .request(
                 "initialize",
@@ -428,34 +446,44 @@ impl Session {
     }
 
     pub(crate) async fn close(mut self) {
-        match &mut self.inner {
-            Inner::Stdio(session) => {
-                let _ = session.group.kill();
-                let _ = session.child.kill().await;
+        if let Inner::Stdio(session) = &mut self.inner {
+            let _ = session.group.kill();
+            let _ = session.child.kill().await;
+        } else if let Some(request) = self.http_delete_request() {
+            let _ = request.send().await;
+            if let Inner::Http { session, .. } = &mut self.inner {
+                *session = None;
             }
-            Inner::Http {
-                client,
-                url,
-                token,
-                headers,
-                session: Some(session),
-                version: Some(version),
-            } => {
-                let mut request = client
-                    .delete(url.as_str())
-                    .timeout(Duration::from_secs(2))
-                    .header("mcp-session-id", session.as_str())
-                    .header("mcp-protocol-version", version.as_str());
-                if let Some(token) = token {
-                    request = request.bearer_auth(token);
-                }
-                for (name, value) in headers {
-                    request = request.header(name.as_str(), value.as_str());
-                }
-                let _ = request.send().await;
-            }
-            Inner::Http { .. } => {}
         }
+    }
+
+    fn http_delete_request(&self) -> Option<reqwest::RequestBuilder> {
+        let Inner::Http {
+            client,
+            url,
+            token,
+            headers,
+            session: Some(session),
+            version,
+        } = &self.inner
+        else {
+            return None;
+        };
+        let mut request = client
+            .delete(url.as_str())
+            .timeout(Duration::from_secs(2))
+            .header("mcp-session-id", session.as_str())
+            .header(
+                "mcp-protocol-version",
+                version.as_deref().unwrap_or("2025-03-26"),
+            );
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        for (name, value) in headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        Some(request)
     }
 }
 
@@ -464,6 +492,17 @@ impl Drop for Session {
         if let Inner::Stdio(session) = &mut self.inner {
             let _ = session.group.kill();
             let _ = session.child.start_kill();
+        } else if let (Some(operation), Some(request), Ok(runtime)) = (
+            self.operation.take(),
+            self.http_delete_request(),
+            tokio::runtime::Handle::try_current(),
+        ) {
+            // Cancellation drops the in-flight response. Keep shutdown waiting
+            // on this session until the bounded DELETE finishes.
+            runtime.spawn(async move {
+                let _operation = operation;
+                let _ = request.send().await;
+            });
         }
     }
 }

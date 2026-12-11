@@ -559,3 +559,95 @@ fn stdio_fixture() {
         std::io::stdout().flush().unwrap();
     }
 }
+
+#[tokio::test]
+async fn shutdown_waits_for_the_http_mcp_session_delete() {
+    use crate::tools::mcp::{Config, Record, Transport};
+    use crate::tools::ToolState;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tiny_http::{Header, Method, Response, Server};
+
+    let server = Server::http("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/mcp", server.server_addr());
+    let deleted = Arc::new(AtomicBool::new(false));
+    let observed = deleted.clone();
+    let peer = std::thread::spawn(move || {
+        let mut init = server
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_reader(init.as_reader()).unwrap();
+        assert_eq!(body["method"], "initialize");
+        init.respond(
+            Response::from_string(
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": body["id"],
+                    "result": { "protocolVersion": "2025-03-26" }
+                })
+                .to_string(),
+            )
+            .with_header(Header::from_bytes("content-type", "application/json").unwrap())
+            .with_header(Header::from_bytes("mcp-session-id", "shutdown-fixture").unwrap()),
+        )
+        .unwrap();
+        server
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .unwrap()
+            .respond(Response::empty(202))
+            .unwrap();
+        let delete = server
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .unwrap();
+        assert_eq!(*delete.method(), Method::Delete);
+        let header = |name| {
+            delete
+                .headers()
+                .iter()
+                .find(|header| header.field.equiv(name))
+                .unwrap()
+                .value
+                .as_str()
+        };
+        assert_eq!(header("mcp-session-id"), "shutdown-fixture");
+        assert_eq!(header("mcp-protocol-version"), "2025-03-26");
+        std::thread::sleep(Duration::from_millis(100));
+        observed.store(true, Ordering::Release);
+        delete.respond(Response::empty(204)).unwrap();
+    });
+    let tools = Arc::new(ToolState::default());
+    let active = tools.clone();
+    let (ready, wait) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(async move {
+        active
+            .run_mcp(|operation| async {
+                let record = Record {
+                    config: Config {
+                        id: "fixture".into(),
+                        name: "HTTP fixture".into(),
+                        enabled: true,
+                        transport: Transport::Http,
+                        url: Some(url),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                let _session = record.connect(None, operation).await?;
+                ready.send(()).unwrap();
+                std::future::pending::<crate::error::AppResult<()>>().await
+            })
+            .await
+    });
+    wait.await.unwrap();
+    tools.shutdown_mcp().await;
+    assert!(
+        deleted.load(Ordering::Acquire),
+        "shutdown must wait for DELETE"
+    );
+    assert_eq!(task.await.unwrap().unwrap_err().code, "app_shutting_down");
+    peer.join().unwrap();
+}

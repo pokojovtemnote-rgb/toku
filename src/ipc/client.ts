@@ -26,6 +26,7 @@ import {
   type DownloadRequest,
   type ChatEvent,
   type ChatStreamReq,
+  type PdfText,
   type ChatStreamResult,
   type ConversationDetail,
   type ConversationSummary,
@@ -79,7 +80,15 @@ const CODE_KEYS: Record<string, TKey> = {
 
 const CYRILLIC = /[\u0400-\u04FF]/;
 
-const MODEL_ERROR_KEYS: Record<string, TKey> = {
+const LOCALIZED_ERROR_KEYS: Record<string, TKey> = {
+  pdf_too_large: "errors.pdfTooLarge",
+  pdf_too_many_pages: "errors.pdfTooManyPages",
+  pdf_encrypted: "errors.pdfEncrypted",
+  pdf_no_text: "errors.pdfNoText",
+  pdf_invalid: "errors.pdfInvalid",
+  pdf_busy: "errors.pdfBusy",
+  pdf_cloud_confirmation: "errors.pdfCloudConfirmation",
+  pdf_context_limit: "errors.pdfContextLimit",
   engine_force_confirmation: "errors.engineForceConfirmation",
   engine_not_installed: "errors.engineNotInstalled",
   engine_probe: "errors.engineProbe",
@@ -94,7 +103,7 @@ const MODEL_ERROR_KEYS: Record<string, TKey> = {
 };
 
 function errorText(code: string, message: string): string {
-  const key = MODEL_ERROR_KEYS[code];
+  const key = LOCALIZED_ERROR_KEYS[code];
   if (key) return tr(key);
   // Keep older localized backend messages out of the English UI.
   if (getActiveLocale() === "en" && CYRILLIC.test(message)) {
@@ -128,6 +137,7 @@ export function toAppError(error: unknown): AppErrorPayload {
 }
 
 export const ipc = {
+  pdfExtract: (bytes: ArrayBuffer) => invoke<PdfText>("pdf_extract", bytes),
   workspaceGet: () => (isTauri() ? invoke<string | null>("workspace_get") : Promise.resolve(null)),
   workspaceSet: (path: string | null) => invoke<string | null>("workspace_set", { path }),
   toolRespond: (streamId: string, callId: string, approve: boolean, command?: string) =>

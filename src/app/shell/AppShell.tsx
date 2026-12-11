@@ -1,5 +1,6 @@
 import { lazy, Suspense, useDeferredValue, useEffect, useState } from "react";
 import { ipc, isTauri } from "@/ipc/client";
+import { desktop } from "@/ipc/desktop";
 import { useT } from "@/i18n";
 import { useUi } from "@/store/ui";
 
@@ -35,6 +36,7 @@ export function AppShell() {
   const setProviders = useUi((s) => s.setProviders);
   const setEngineStatus = useUi((s) => s.setEngineStatus);
   const [settingsReady, setSettingsReady] = useState(false);
+  const [focusRequested, setFocusRequested] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -102,40 +104,58 @@ export function AppShell() {
   }, [setEngineStatus]);
 
   useEffect(() => {
+    if (!settingsReady || !isTauri()) return;
+    void desktop.setTrayLabels({
+      toggle: t("settings.desktop.trayToggle"),
+      newChat: t("shell.newChat"),
+      quit: t("settings.desktop.trayQuit"),
+    }).catch(() => {});
+  }, [settingsReady, t]);
+
+  useEffect(() => {
+    if (!focusRequested || displayedView !== "chat" || !settingsReady || (isTauri() && !settings.onboardingCompleted)) return;
+    const frame = window.requestAnimationFrame(() => {
+      const composer = document.querySelector<HTMLTextAreaElement>("[data-composer-input]");
+      composer?.focus({ preventScroll: true });
+      setFocusRequested(false);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [displayedView, focusRequested, settings.onboardingCompleted, settingsReady]);
+
+  useEffect(() => {
     const focusComposer = () => {
-      window.setTimeout(
-        () =>
-          document
-            .querySelector<HTMLTextAreaElement>("[data-composer-input]")
-            ?.focus(),
-        50,
-      );
+      useUi.getState().setView("chat");
+      setFocusRequested(true);
     };
+    const newChat = () => {
+      useUi.getState().newChat();
+      focusComposer();
+    };
+    const listeners = isTauri()
+      ? [desktop.onFocusComposer(focusComposer), desktop.onNewChat(newChat)]
+      : [];
+    for (const listener of listeners) void listener.catch(() => {});
 
     const onKeyDown = (event: KeyboardEvent) => {
       const state = useUi.getState();
       const mod = event.metaKey || event.ctrlKey;
       const key = event.key.toLowerCase();
 
-      if (event.key === "Escape") {
-        if (state.streaming) {
-          event.preventDefault();
-          void state.abortChat();
-          return;
-        }
-        if (state.commandOpen) {
-          event.preventDefault();
-          state.setCommandOpen(false);
-          return;
-        }
-        state.setTelemetryOpen(false);
+      if (event.key === "Escape" && state.commandOpen) {
+        event.preventDefault();
+        state.setCommandOpen(false);
+        return;
+      }
+
+      if (mod && key === "q" && isTauri()) {
+        event.preventDefault();
+        if (!event.repeat) void desktop.quit().catch(() => {});
         return;
       }
 
       if (mod && key === "n") {
         event.preventDefault();
-        state.newChat();
-        focusComposer();
+        newChat();
         return;
       }
 
@@ -145,7 +165,10 @@ export function AppShell() {
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      for (const listener of listeners) void listener.then((stop) => stop(), () => {});
+    };
   }, []);
 
   if (!settingsReady) {

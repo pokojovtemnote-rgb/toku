@@ -6,10 +6,13 @@ pub(crate) mod terminal;
 pub(crate) mod web;
 
 use std::collections::VecDeque;
+use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
+use tokio::sync::{OwnedRwLockReadGuard, RwLock};
+use tokio_util::sync::CancellationToken;
 
 use crate::error::{AppError, AppResult};
 
@@ -60,9 +63,29 @@ struct StoredEdit {
 pub(crate) struct ToolState {
     edits: Mutex<VecDeque<StoredEdit>>,
     pub mcp_settings: Mutex<()>,
+    mcp_operations: Arc<RwLock<()>>,
+    mcp_shutdown: CancellationToken,
 }
 
 impl ToolState {
+    pub(crate) async fn run_mcp<T, F: Future<Output = AppResult<T>>>(
+        &self,
+        operation: impl FnOnce(OwnedRwLockReadGuard<()>) -> F,
+    ) -> AppResult<T> {
+        let active = self.mcp_operations.clone().read_owned().await;
+        tokio::select! {
+            biased;
+            _ = self.mcp_shutdown.cancelled() => Err(AppError::new("app_shutting_down", "The application is shutting down", false)),
+            result = operation(active) => result,
+        }
+    }
+
+    pub(crate) async fn shutdown_mcp(&self) {
+        self.mcp_shutdown.cancel();
+        // A cancelled HTTP session keeps its guard until its DELETE completes.
+        let _idle = self.mcp_operations.write().await;
+    }
+
     pub(crate) fn lock_mcp(&self) -> AppResult<std::sync::MutexGuard<'_, ()>> {
         self.mcp_settings
             .lock()

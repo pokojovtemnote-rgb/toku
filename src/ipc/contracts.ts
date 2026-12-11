@@ -425,7 +425,19 @@ export interface TextAttachment {
   text: string;
 }
 
-export type ChatAttachment = ImageAttachment | TextAttachment;
+export interface PdfText {
+  text: string;
+  pageCount: number;
+  truncated: boolean;
+}
+
+export interface PdfAttachment extends PdfText {
+  id: string;
+  kind: "pdf";
+  name: string;
+}
+
+export type ChatAttachment = ImageAttachment | TextAttachment | PdfAttachment;
 
 export type ChatRole = "system" | "user" | "assistant";
 
@@ -442,6 +454,7 @@ export interface ChatStreamReq {
   target: ModelTarget;
   /** Full visible history including the new user turn. */
   messages: ChatTurn[];
+  confirmPdfProviderId?: string | null;
   temperature?: number | null;
   maxTokens?: number | null;
   tools?: Record<ToolId, boolean>;

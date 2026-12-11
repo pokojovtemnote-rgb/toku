@@ -56,12 +56,14 @@ pub(crate) struct TargetEndpoint {
     pub model: String,
     pub model_label: String,
     pub provider_id: Option<String>,
+    pub local_context: Option<u32>,
     pub supports_vision: bool,
 }
 
 impl TargetEndpoint {
     pub(super) fn payload(&self, req: &ChatStreamReq) -> AppResult<Value> {
         let anthropic = self.protocol == ProviderProtocol::Anthropic;
+        self.guard_pdf_payload(req)?;
         for turn in &req.messages {
             if !turn.attachments.is_empty() {
                 if turn.role != ChatRole::User {
@@ -113,6 +115,59 @@ impl TargetEndpoint {
             body["temperature"] = json!(temperature);
         }
         Ok(body)
+    }
+
+    fn guard_pdf_payload(&self, req: &ChatStreamReq) -> AppResult<()> {
+        let has_pdf = req.messages.iter().any(|turn| {
+            turn.attachments
+                .iter()
+                .any(|item| matches!(item, ChatAttachment::Pdf { .. }))
+        });
+        if !has_pdf {
+            return Ok(());
+        }
+        if let Some(provider_id) = &self.provider_id {
+            if req.confirm_pdf_provider_id.as_ref() != Some(provider_id) {
+                return Err(AppError::new(
+                    "pdf_cloud_confirmation",
+                    "Confirm sending PDF text to the selected provider",
+                    false,
+                ));
+            }
+        }
+        if let Some(ctx) = self.local_context {
+            // Reserve room for the reply and chat template, using the existing
+            // local approximation of roughly three UTF-8 bytes per token.
+            let reserve = req.max_tokens.unwrap_or(ctx / 4).max(128);
+            let budget = (ctx.saturating_sub(reserve) as usize * 3).min(LOCAL_CONTEXT_CHARS);
+            let bytes = req
+                .messages
+                .iter()
+                .map(|turn| {
+                    turn.content.len()
+                        + 16
+                        + turn
+                            .attachments
+                            .iter()
+                            .map(|item| match item {
+                                ChatAttachment::Text { name, text, .. }
+                                | ChatAttachment::Pdf { name, text, .. } => {
+                                    name.len() + text.len() + 12
+                                }
+                                ChatAttachment::Image { .. } => 0,
+                            })
+                            .sum::<usize>()
+                })
+                .sum::<usize>();
+            if bytes > budget {
+                return Err(AppError::new(
+                    "pdf_context_limit",
+                    "The document and chat history exceed the local model context",
+                    false,
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Produces the exact JSON that goes on the wire. OpenAI-compatible
@@ -234,7 +289,7 @@ fn message_content(turn: &ChatTurn, anthropic: bool) -> Value {
             ChatAttachment::Image {
                 mime, data_base64, ..
             } => images.push((mime, data_base64)),
-            ChatAttachment::Text { name, text, .. } => {
+            ChatAttachment::Text { name, text, .. } | ChatAttachment::Pdf { name, text, .. } => {
                 if !merged.is_empty() {
                     merged.push_str("\n\n");
                 }
@@ -296,6 +351,28 @@ fn validate_attachment(attachment: &ChatAttachment, supports_vision: bool) -> Ap
             }
             if STANDARD.decode(data_base64).map_err(|_| invalid())?.len() > MAX_IMAGE_BYTES {
                 return Err(too_large());
+            }
+            Ok(())
+        }
+        ChatAttachment::Pdf {
+            name,
+            text,
+            page_count,
+            ..
+        } => {
+            if name.trim().is_empty()
+                || name.len() > 1024
+                || name.chars().any(char::is_control)
+                || text.trim().is_empty()
+                || text.contains('\0')
+                || text.len() > crate::pdf::MAX_TEXT_BYTES
+                || !(1..=crate::pdf::MAX_PAGES).contains(page_count)
+            {
+                return Err(AppError::new(
+                    "pdf_invalid",
+                    "The PDF attachment is invalid",
+                    false,
+                ));
             }
             Ok(())
         }
@@ -563,6 +640,7 @@ mod tests {
                     attachments: Vec::new(),
                 },
             ],
+            confirm_pdf_provider_id: None,
             temperature: Some(0.2),
             max_tokens,
             tools: None,
@@ -579,6 +657,7 @@ mod tests {
             model: "model".into(),
             model_label: "Model".into(),
             provider_id: Some("provider".into()),
+            local_context: None,
             supports_vision: false,
         }
     }

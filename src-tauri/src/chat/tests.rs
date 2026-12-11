@@ -38,6 +38,7 @@ fn endpoint(base_url: String, protocol: ProviderProtocol) -> TargetEndpoint {
         model: "model".into(),
         model_label: "Model".into(),
         provider_id: Some("provider".into()),
+        local_context: None,
         supports_vision: true,
     }
 }
@@ -657,4 +658,149 @@ async fn repetition_loop_stops_the_stream_and_keeps_the_prefix() {
     assert!(content.starts_with("prefix "));
     assert!(content.contains(&"1-1-1-".repeat(20)));
     assert!(runtime.start("next-stream", "main").is_ok());
+}
+
+#[test]
+fn cloud_pdf_guard_requires_the_exact_provider_even_in_prior_turns() {
+    let mut req = request();
+    req.messages[1].attachments = serde_json::from_value(json!([{
+        "id": "pdf-test", "kind": "pdf", "name": "fixture.pdf",
+        "text": "Private audio transcript", "pageCount": 2, "truncated": false
+    }]))
+    .unwrap();
+    req.messages.push(ChatTurn {
+        role: ChatRole::Assistant,
+        content: "Earlier answer".into(),
+        reasoning: None,
+        attachments: Vec::new(),
+    });
+    req.messages.push(ChatTurn {
+        role: ChatRole::User,
+        content: "A follow-up question".into(),
+        reasoning: None,
+        attachments: Vec::new(),
+    });
+    let mut target = endpoint("http://127.0.0.1:1234/v1".into(), ProviderProtocol::Openai);
+    assert_eq!(
+        target.payload(&req).unwrap_err().code,
+        "pdf_cloud_confirmation"
+    );
+    req.confirm_pdf_provider_id = Some("other-provider".into());
+    assert_eq!(
+        target.payload(&req).unwrap_err().code,
+        "pdf_cloud_confirmation"
+    );
+    req.confirm_pdf_provider_id = Some("provider".into());
+    let payload = target.payload(&req).unwrap();
+    assert!(payload.to_string().contains("--- fixture.pdf ---"));
+    assert!(payload.to_string().contains("Private audio transcript"));
+
+    target.provider_id = None;
+    target.local_context = Some(512);
+    req.confirm_pdf_provider_id = None;
+    assert!(target.payload(&req).is_ok());
+
+    req.messages[3].content = "large".repeat(512);
+    assert_eq!(target.payload(&req).unwrap_err().code, "pdf_context_limit");
+}
+
+#[tokio::test]
+async fn rejected_cloud_pdf_does_not_save_history_or_connect() {
+    let server = Server::http("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", server.server_addr());
+    let mut req = request();
+    req.messages[1].attachments = serde_json::from_value(json!([{
+        "id": "privacy-fixture", "kind": "pdf", "name": "fixture.pdf",
+        "text": "Private text", "pageCount": 1, "truncated": false
+    }]))
+    .unwrap();
+    let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+    let runtime = ChatRuntime::default();
+    let job = runtime.start(&req.stream_id, "window").unwrap();
+    let result = run_stream(
+        &db,
+        req,
+        endpoint(url, ProviderProtocol::Openai),
+        job,
+        |_| true,
+    )
+    .await;
+    assert_eq!(result.err().unwrap().code, "pdf_cloud_confirmation");
+    assert!(db.chats().unwrap().is_empty());
+    assert!(server
+        .recv_timeout(Duration::from_millis(100))
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn approved_pdf_stream_sends_extracted_text_and_persists_metadata() {
+    let (url, server) = serve(|mut request| {
+        let body: Value = serde_json::from_reader(request.as_reader()).unwrap();
+        assert_eq!(
+            body["messages"][1]["content"],
+            "Describe this\n\n--- fixture.pdf ---\nExtracted text"
+        );
+        assert!(body.get("confirmPdfProviderId").is_none());
+        respond(
+            request,
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Acknowledged\"}}]}\n\ndata: [DONE]\n\n",
+        );
+    });
+    let attachment = json!({
+        "id": "persistence-fixture", "kind": "pdf", "name": "fixture.pdf",
+        "text": "Extracted text", "pageCount": 2, "truncated": true
+    });
+    let mut req = request();
+    req.messages[1].attachments = serde_json::from_value(json!([attachment])).unwrap();
+    req.confirm_pdf_provider_id = Some("provider".into());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chat.db");
+    let db = Db::open(&path).unwrap();
+    let runtime = ChatRuntime::default();
+    let job = runtime.start(&req.stream_id, "window").unwrap();
+    let result = run_stream(
+        &db,
+        req,
+        endpoint(url, ProviderProtocol::Openai),
+        job,
+        |_| true,
+    )
+    .await
+    .unwrap();
+    server.join().unwrap();
+    drop(db);
+    let detail = Db::open(&path)
+        .unwrap()
+        .chat(&result.conversation_id)
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(&detail.messages[0].attachments).unwrap(),
+        json!([attachment])
+    );
+}
+
+#[tokio::test]
+async fn pdf_context_rejected_after_system_prompt_does_not_save_history() {
+    let mut req = request();
+    req.max_tokens = Some(128);
+    req.tools = Some(crate::tools::Toggles {
+        web: true,
+        ..Default::default()
+    });
+    req.messages[1].attachments = serde_json::from_value(json!([{
+        "id": "context-fixture", "kind": "pdf", "name": "fixture.pdf",
+        "text": "x".repeat(1030), "pageCount": 1, "truncated": false,
+    }]))
+    .unwrap();
+    let mut target = endpoint("http://127.0.0.1:1234/v1".into(), ProviderProtocol::Openai);
+    target.provider_id = None;
+    target.local_context = Some(512);
+    assert!(target.payload(&req).is_ok());
+    let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+    let runtime = ChatRuntime::default();
+    let job = runtime.start(&req.stream_id, "window").unwrap();
+    let result = run_stream(&db, req, target, job, |_| true).await;
+    assert_eq!(result.err().unwrap().code, "pdf_context_limit");
+    assert!(db.chats().unwrap().is_empty());
 }

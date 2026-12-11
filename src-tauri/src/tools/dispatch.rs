@@ -217,24 +217,33 @@ impl<'a> Dispatch<'a> {
                 };
                 (record, token)
             };
-            let mut session = record.connect(token.as_deref()).await?;
-            let found = session
-                .list()
-                .await?
-                .into_iter()
-                .any(|entry| entry.name == *tool && entry.input_schema == definition.schema);
-            if !found {
-                return Err(error(
-                    "The allowed MCP tool changed or is no longer available",
-                ));
-            }
-            self.mcp_record(id, *revision, tool)?;
-            if job.token.is_cancelled() {
+            let result = self
+                .state
+                .run_mcp(|operation| async {
+                    let mut session = record.connect(token.as_deref(), operation).await?;
+                    let result = async {
+                        let found = session.list().await?.into_iter().any(|entry| {
+                            entry.name == *tool && entry.input_schema == definition.schema
+                        });
+                        if !found {
+                            return Err(error(
+                                "The allowed MCP tool changed or is no longer available",
+                            ));
+                        }
+                        self.mcp_record(id, *revision, tool)?;
+                        if job.token.is_cancelled() {
+                            return Ok(None);
+                        }
+                        session.call(tool, args).await.map(Some)
+                    }
+                    .await;
+                    session.close().await;
+                    result
+                })
+                .await?;
+            let Some(result) = result else {
                 return Ok(None);
-            }
-            let result = session.call(tool, args).await;
-            session.close().await;
-            let result = result?;
+            };
             if result["isError"] == true {
                 let text = result["content"]
                     .as_array()

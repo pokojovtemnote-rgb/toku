@@ -4,6 +4,7 @@ use std::sync::Mutex;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
+use crate::desktop::DesktopSettings;
 use crate::error::AppError;
 use crate::secrets::SecretStore;
 
@@ -14,6 +15,7 @@ mod tools;
 pub(crate) use models::not_found;
 
 const SETTINGS_KEY: &str = "app";
+const DESKTOP_SETTINGS_KEY: &str = "desktop";
 const CURRENT_SCHEMA_VERSION: i64 = 6;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -103,6 +105,32 @@ impl Db {
             tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
         }
         tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn load_desktop_settings(&self) -> Result<DesktopSettings, AppError> {
+        let raw: Option<String> = self
+            .lock()?
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                [DESKTOP_SETTINGS_KEY],
+                |row| row.get(0),
+            )
+            .optional()?;
+        raw.map_or_else(
+            || Ok(DesktopSettings::default()),
+            |json| serde_json::from_str(&json).map_err(|error| AppError::db(error.to_string())),
+        )
+    }
+
+    pub(crate) fn save_desktop_settings(&self, settings: DesktopSettings) -> Result<(), AppError> {
+        let json = serde_json::to_string(&settings)
+            .map_err(|error| AppError::internal(error.to_string()))?;
+        self.lock()?.execute(
+            "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            (DESKTOP_SETTINGS_KEY, json, now_ms()),
+        )?;
         Ok(())
     }
 
@@ -326,5 +354,39 @@ mod tests {
             assert_eq!(serialized.get("ctxLimit"), Some(&expected), "{raw}");
             assert!(serialized.get("preferredCtx").is_none());
         }
+    }
+}
+
+#[cfg(test)]
+mod desktop_tests {
+    use super::*;
+    use crate::desktop::{DesktopSettings, HotkeyPreset};
+
+    #[test]
+    fn desktop_settings_default_and_round_trip_independent_of_app_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.db");
+        let db = Db::open(&path).unwrap();
+        let initial = db.load_desktop_settings().unwrap();
+        assert_eq!(initial.hotkey_preset, HotkeyPreset::Alt);
+        assert!(initial.hotkey_enabled);
+        assert!(!initial.close_to_tray);
+
+        let prefs = DesktopSettings {
+            hotkey_enabled: false,
+            hotkey_preset: HotkeyPreset::CtrlShift,
+            close_to_tray: true,
+        };
+        db.save_desktop_settings(prefs).unwrap();
+        db.save_settings(Settings {
+            language: Some("ru".into()),
+            ..Settings::default()
+        })
+        .unwrap();
+        drop(db);
+
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.load_desktop_settings().unwrap(), prefs);
+        assert_eq!(db.load_settings().unwrap().language.as_deref(), Some("ru"));
     }
 }

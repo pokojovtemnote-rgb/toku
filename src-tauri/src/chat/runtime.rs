@@ -599,8 +599,7 @@ async fn run_generation(
     if let Some(definitions) = dispatch.definitions(endpoint.protocol) {
         body["tools"] = definitions;
     }
-    let (result, user_message_id, mut message) =
-        db.start_chat(req.conversation_id.as_deref(), &req.messages)?;
+    let visible_messages = req.messages.clone();
     let tools = req.tools.unwrap_or_default();
     let allow_workspace_retry = endpoint.provider_id.is_none()
         && (tools.files || tools.terminal)
@@ -654,6 +653,8 @@ async fn run_generation(
             body["tools"] = definitions;
         }
     }
+    let (result, user_message_id, mut message) =
+        db.start_chat(req.conversation_id.as_deref(), &visible_messages)?;
     let allow_web_retry = req.tools.is_some_and(|tools| tools.web)
         && endpoint.provider_id.is_none()
         && last_user(&req.messages).is_some_and(|turn| wants_web_search(&turn.content));
@@ -1039,6 +1040,7 @@ mod tests {
             model: "model".into(),
             model_label: "Model".into(),
             provider_id: (!local).then(|| "provider".into()),
+            local_context: local.then_some(4096),
             supports_vision: false,
         }
     }
@@ -1070,6 +1072,7 @@ mod tests {
             }],
             temperature: None,
             max_tokens: Some(512),
+            confirm_pdf_provider_id: None,
             tools,
             skills: Vec::new(),
         }

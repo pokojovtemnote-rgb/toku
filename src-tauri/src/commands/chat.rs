@@ -83,18 +83,17 @@ async fn resolve_target(
 ) -> AppResult<TargetEndpoint> {
     match target {
         ModelTarget::Local { model_id, .. } => {
-            let (port, api_token) =
-                state
-                    .engine
-                    .local_endpoint_for(model_id)
-                    .await
-                    .ok_or_else(|| {
-                        AppError::new(
-                            "engine_not_ready",
-                            "Start the requested local model before sending a message",
-                            true,
-                        )
-                    })?;
+            let (port, api_token, context) = state
+                .engine
+                .local_endpoint_for(model_id)
+                .await
+                .ok_or_else(|| {
+                    AppError::new(
+                        "engine_not_ready",
+                        "Start the requested local model before sending a message",
+                        true,
+                    )
+                })?;
             let model = state.db.model(model_id)?;
             Ok(TargetEndpoint {
                 base_url: format!("http://127.0.0.1:{port}/v1"),
@@ -104,6 +103,7 @@ async fn resolve_target(
                 model: model_id.clone(),
                 model_label: model.name,
                 provider_id: None,
+                local_context: Some(context),
                 supports_vision: model.mmproj_path.is_some(),
             })
         }
@@ -134,6 +134,7 @@ async fn resolve_target(
                     model_name.clone()
                 },
                 provider_id: Some(profile.id),
+                local_context: None,
                 supports_vision: profile.supports_vision,
             })
         }

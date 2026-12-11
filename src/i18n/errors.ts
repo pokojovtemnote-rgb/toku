@@ -1,4 +1,12 @@
 export const enErrors = {
+  "errors.pdfTooLarge": "The PDF must be 25 MiB or smaller.",
+  "errors.pdfTooManyPages": "The PDF has more than 100 pages.",
+  "errors.pdfEncrypted": "This PDF is password-protected. Attach an unlocked copy.",
+  "errors.pdfNoText": "No text layer was found. Scanned PDFs require OCR.",
+  "errors.pdfInvalid": "Could not read the PDF. The file may be damaged or unsupported.",
+  "errors.pdfBusy": "Other PDFs are being read. Try again in a moment.",
+  "errors.pdfCloudConfirmation": "Confirm before sending extracted PDF text to the provider.",
+  "errors.pdfContextLimit": "The PDF and chat history exceed the local model’s context. Use a smaller PDF or start a new chat.",
   "errors.engineBusy": "The inference engine is busy.",
   "errors.engineProbe": "Could not read the inference engine's capabilities.",
   "errors.engineForceConfirmation": "The launch exceeds available memory and requires confirmation.",
@@ -27,6 +35,14 @@ export const enErrors = {
 export type ErrorKey = keyof typeof enErrors;
 
 export const ruErrors: Record<ErrorKey, string> = {
+  "errors.pdfTooLarge": "Размер PDF не должен превышать 25 МиБ.",
+  "errors.pdfTooManyPages": "В PDF больше 100 страниц.",
+  "errors.pdfEncrypted": "PDF защищён паролем. Прикрепите разблокированную копию.",
+  "errors.pdfNoText": "Текстовый слой не найден. Для сканов требуется распознавание текста.",
+  "errors.pdfInvalid": "Не удалось прочитать PDF. Файл может быть повреждён или иметь неподдерживаемый формат.",
+  "errors.pdfBusy": "Сейчас читаются другие PDF. Повторите попытку чуть позже.",
+  "errors.pdfCloudConfirmation": "Подтвердите отправку извлечённого текста PDF провайдеру.",
+  "errors.pdfContextLimit": "PDF и история чата превышают контекст локальной модели. Выберите PDF меньшего размера или начните новый чат.",
   "errors.engineBusy": "Движок инференса занят.",
   "errors.engineProbe": "Не удалось определить возможности движка инференса.",
   "errors.engineForceConfirmation": "Для запуска не хватает свободной памяти. Требуется подтверждение.",

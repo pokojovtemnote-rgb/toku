@@ -77,6 +77,13 @@ pub(crate) enum ChatAttachment {
         name: String,
         text: String,
     },
+    Pdf {
+        id: String,
+        name: String,
+        text: String,
+        page_count: u32,
+        truncated: bool,
+    },
 }
 
 #[derive(Clone, Deserialize)]
@@ -95,6 +102,7 @@ pub(crate) struct ChatStreamReq {
     pub stream_id: String,
     pub conversation_id: Option<String>,
     pub target: ModelTarget,
+    pub confirm_pdf_provider_id: Option<String>,
     pub messages: Vec<ChatTurn>,
     pub temperature: Option<f64>,
     pub max_tokens: Option<u32>,

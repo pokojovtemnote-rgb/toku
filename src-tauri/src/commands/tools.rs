@@ -307,14 +307,20 @@ async fn refresh(app: &tauri::AppHandle, mut record: mcp::Record) -> McpView {
         if !record.config.enabled {
             return Ok("disabled");
         }
-        let tools = tokio::time::timeout(Duration::from_secs(30), async {
-            let mut session = record.connect(token.as_deref()).await?;
-            let tools = session.list().await;
-            session.close().await;
-            tools
-        })
-        .await
-        .map_err(|_| invalid("MCP discovery timed out"))??;
+        let tools = app
+            .state::<AppState>()
+            .tools
+            .run_mcp(|operation| async {
+                tokio::time::timeout(Duration::from_secs(30), async {
+                    let mut session = record.connect(token.as_deref(), operation).await?;
+                    let tools = session.list().await;
+                    session.close().await;
+                    tools
+                })
+                .await
+                .map_err(|_| invalid("MCP discovery timed out"))?
+            })
+            .await?;
         if !app.state::<AppState>().db.mcp_set_tools(&record, &tools)? {
             return Err(invalid("The MCP configuration changed during discovery"));
         }
@@ -325,7 +331,7 @@ async fn refresh(app: &tauri::AppHandle, mut record: mcp::Record) -> McpView {
     let (status, error) = match result {
         Ok(status) => (status, None),
         Err(error) => {
-            if record.config.enabled {
+            if record.config.enabled && error.code != "app_shutting_down" {
                 let _ = app.state::<AppState>().db.mcp_set_tools(&record, &[]);
                 record.tools.clear();
             }

@@ -16,7 +16,8 @@ import {
   X,
 } from "lucide-react";
 import type { ChatAttachment, SkillView } from "@/ipc/contracts";
-import { ipc, toAppError } from "@/ipc/client";
+import { PdfChip } from "./PdfChip";
+import { ipc, isTauri, toAppError } from "@/ipc/client";
 import { tr, useT } from "@/i18n";
 import type { ChatKey } from "@/i18n/chat";
 import { cn } from "@/lib/cn";
@@ -37,6 +38,7 @@ const TOOLS: Array<{
 const MAX_IMAGES = 4;
 const MAX_TEXT = 6;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_PDF_BYTES = 25 * 1024 * 1024;
 const MAX_TEXT_BYTES = 256 * 1024;
 const TEXT_EXTENSIONS = /\.(txt|md|markdown|json|jsonl|csv|tsv|log|xml|ya?ml|toml|ini|cfg|conf|ts|tsx|js|jsx|mjs|cjs|css|scss|html|rs|py|go|java|c|h|cpp|hpp|sh|ps1|sql)$/i;
 
@@ -88,6 +90,10 @@ function isImage(file: File): boolean {
   return file.type.startsWith("image/");
 }
 
+function isPdf(file: File): boolean {
+  return file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+}
+
 function isTextFile(file: File): boolean {
   return (
     file.type.startsWith("text/") ||
@@ -99,6 +105,8 @@ function isTextFile(file: File): boolean {
 export function Composer() {
   const [draft, setDraft] = useState("");
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [readingFiles, setReadingFiles] = useState(false);
+  const readingRef = useRef(false);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [hintVisible, setHintVisible] = useState(false);
   const [skillsOpen, setSkillsOpen] = useState(false);
@@ -251,50 +259,58 @@ export function Composer() {
   };
 
   const addFiles = async (files: File[]) => {
-    const candidates = files.filter((file) => isImage(file) || isTextFile(file));
+    if (readingRef.current) return;
+    const candidates = files.filter((file) => isPdf(file) || isImage(file) || isTextFile(file));
     if (candidates.length === 0) {
       setAttachError(t("chat.attachHint"));
       return;
     }
-    setAttachError(null);
+    const next: ChatAttachment[] = [];
     let nextImages = images.length;
     let nextText = attachments.length - images.length;
-    const next: ChatAttachment[] = [];
-    for (const file of candidates) {
-      if (isImage(file)) {
-        if (nextImages >= MAX_IMAGES) {
-          setAttachError(t("chat.attachMaxImages", { n: MAX_IMAGES }));
+    let notice: string | null = null;
+    readingRef.current = true;
+    setReadingFiles(true);
+    setAttachError(null);
+    try {
+      for (const file of candidates) {
+        const pdf = isPdf(file);
+        const image = !pdf && isImage(file);
+        if (image && nextImages >= MAX_IMAGES) {
+          notice = t("chat.attachMaxImages", { n: MAX_IMAGES });
           continue;
         }
-        if (file.size > MAX_IMAGE_BYTES) {
-          setAttachError(t("chat.imageTooLarge", { name: file.name }));
+        if (!image && nextText >= MAX_TEXT) {
+          notice = t("chat.attachMaxText", { n: MAX_TEXT });
+          continue;
+        }
+        if (file.size > (pdf ? MAX_PDF_BYTES : image ? MAX_IMAGE_BYTES : MAX_TEXT_BYTES)) {
+          notice = pdf ? t("errors.pdfTooLarge") : t(image ? "chat.imageTooLarge" : "chat.textTooLarge", { name: file.name });
           continue;
         }
         try {
-          next.push(await readImage(file));
-          nextImages += 1;
+          if (pdf) {
+            if (!isTauri()) {
+              notice = t("errors.desktopOnly");
+              continue;
+            }
+            const result = await ipc.pdfExtract(await file.arrayBuffer());
+            next.push({ ...result, id: crypto.randomUUID(), kind: "pdf", name: file.name });
+            if (result.truncated) notice = t("chat.pdf.truncated");
+          } else {
+            next.push(await (image ? readImage(file) : readText(file)));
+          }
+          if (image) nextImages += 1;
+          else nextText += 1;
         } catch (error) {
-          setAttachError(error instanceof Error ? error.message : t("chat.readFileFailed"));
+          notice = pdf ? toAppError(error).message : error instanceof Error ? error.message : t("chat.readFileFailed");
         }
-        continue;
       }
-      if (nextText >= MAX_TEXT) {
-        setAttachError(t("chat.attachMaxText", { n: MAX_TEXT }));
-        continue;
-      }
-      if (file.size > MAX_TEXT_BYTES) {
-        setAttachError(t("chat.textTooLarge", { name: file.name }));
-        continue;
-      }
-      try {
-        next.push(await readText(file));
-        nextText += 1;
-      } catch (error) {
-        setAttachError(error instanceof Error ? error.message : t("chat.readFileFailed"));
-      }
-    }
-    if (next.length > 0) {
-      setAttachments((current) => [...current, ...next]);
+      if (next.length > 0) setAttachments((current) => [...current, ...next]);
+      setAttachError(notice);
+    } finally {
+      readingRef.current = false;
+      setReadingFiles(false);
     }
   };
 
@@ -308,7 +324,7 @@ export function Composer() {
   }, [attachments, images.length]);
 
   const submit = () => {
-    if (streaming) return;
+    if (streaming || readingRef.current) return;
     const text = draft.trim();
     if (!text && attachments.length === 0) return;
     if (visionBlocked) {
@@ -420,7 +436,10 @@ export function Composer() {
       <div className="rounded-lg border border-line bg-surface-2 transition-[border-color,box-shadow] duration-150 focus-within:border-line-strong focus-within:ring-1 focus-within:ring-accent/35">
         {attachments.length > 0 ? (
           <div className="flex flex-wrap gap-1.5 px-3 pt-2.5">
-            {attachments.map((attachment) => (
+            {attachments.map((attachment) => attachment.kind === "pdf" ? (
+              <PdfChip key={attachment.id} attachment={attachment}
+                onRemove={() => setAttachments((current) => current.filter((item) => item.id !== attachment.id))} />
+            ) : (
               <div key={attachment.id} className="relative">
                 {attachment.kind === "image" ? (
                   <img
@@ -474,7 +493,7 @@ export function Composer() {
           }}
           onPaste={(event) => {
             const files = Array.from(event.clipboardData.files);
-            if (files.some((file) => isImage(file) || isTextFile(file))) {
+            if (files.some((file) => isPdf(file) || isImage(file) || isTextFile(file))) {
               event.preventDefault();
               void addFiles(files);
             }
@@ -576,6 +595,7 @@ export function Composer() {
                 input.value = "";
                 input.click();
               }}
+              disabled={readingFiles}
               title={t("chat.attachFileTitle")}
               aria-label={t("chat.attachFile")}
               className="grid h-6 w-6 place-items-center rounded text-ink-3 transition-colors hover:bg-surface-3 hover:text-ink"
@@ -585,7 +605,7 @@ export function Composer() {
             <input
               ref={fileRef}
               type="file"
-              accept="image/png,image/jpeg,image/webp,text/*,.md,.json,.csv,.txt,.log,.xml,.yaml,.yml,.toml,.ts,.tsx,.js,.jsx,.rs,.py,.go,.java,.c,.h,.cpp,.hpp,.sh,.ps1,.sql"
+              accept="image/png,image/jpeg,image/webp,application/pdf,.pdf,text/*,.md,.json,.csv,.txt,.log,.xml,.yaml,.yml,.toml,.ts,.tsx,.js,.jsx,.rs,.py,.go,.java,.c,.h,.cpp,.hpp,.sh,.ps1,.sql"
               multiple
               data-composer-file
               className="hidden"
@@ -616,6 +636,7 @@ export function Composer() {
               <motion.button
                 type="button"
                 onClick={submit}
+                disabled={readingFiles}
                 whileTap={{ scale: 0.96 }}
                 transition={snap}
                 aria-label={t("chat.send")}
@@ -629,6 +650,9 @@ export function Composer() {
         </div>
       </div>
 
+      {readingFiles ? (
+        <p role="status" className="mt-2 text-[11px] text-ink-2">{t("chat.attachmentReading")}</p>
+      ) : null}
       <AnimatePresence>
         {attachError ? (
           <motion.p
@@ -637,7 +661,7 @@ export function Composer() {
             exit={{ opacity: 0 }}
             transition={{ duration: 0.14 }}
             role="status"
-            className="mt-2 text-[11px] text-[#F87171]"
+            className="mt-2 text-[11px] text-ink-2"
           >
             {attachError}
           </motion.p>

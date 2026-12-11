@@ -24,6 +24,7 @@ import {
   SettingValueRow,
 } from "./SettingsCard";
 import { SettingsNav } from "./SettingsNav";
+import { DesktopSettings } from "./DesktopSettings";
 import type { SettingsSection } from "./SettingsNav";
 import { SkillsSettings } from "./SkillsSettings";
 
@@ -345,6 +346,8 @@ export function SettingsView() {
                       />
                     </SettingRow>
                   </SettingsCard>
+
+                  <DesktopSettings />
 
                   <SettingsCard label={t("settings.section.onboarding")}>
                     <SettingRow
