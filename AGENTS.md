@@ -11,7 +11,7 @@
 
 ## Localization and design
 
-- Add every user-visible UI and error string to both English and Russian in the same change. The dictionaries are assembled by `src/i18n/en.ts` and `src/i18n/ru.ts`. Add matching entries to their existing domain modules under `src/i18n/` where appropriate. Map backend error codes to translated messages. Keep hardcoded Cyrillic out of source outside `src/i18n/`.
+- Add every user-visible UI and error string to both English and Russian in the same change. The dictionaries are assembled by `src/i18n/en.ts` and `src/i18n/ru.ts`. Add matching entries to their existing domain modules under `src/i18n/` where appropriate. Map backend error codes to translated messages. Keep hardcoded Cyrillic out of frontend source outside `src/i18n/`; Rust may retain language detection and Russian agent instructions.
 - Follow `docs/DESIGN.md` and reuse shared design tokens and components. Preserve the obsidian canvas `#09090B`, thin borders, and violet accent `#8B5CF6`. Use the app's dialog and confirmation components. Never use native `window.confirm` or `window.alert`. Respect `prefers-reduced-motion`.
 
 ## Required checks before every commit

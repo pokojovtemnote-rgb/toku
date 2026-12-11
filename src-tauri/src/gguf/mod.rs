@@ -100,12 +100,12 @@ pub fn inspect(path: &Path) -> AppResult<GgufMetadata> {
 fn inspect_header(path: &Path) -> io::Result<GgufMetadata> {
     let mut reader = Reader::new(BufReader::new(File::open(path)?));
     if reader.bytes::<4>()? != *b"GGUF" || !matches!(reader.u32()?, 2 | 3) {
-        return Err(invalid("Неверная сигнатура или версия GGUF"));
+        return Err(invalid("Invalid GGUF signature or version"));
     }
     let tensor_count = reader.u64()?;
     let metadata_count = reader.u64()?;
     if tensor_count > 262_144 || metadata_count > 65_536 {
-        return Err(invalid("Слишком много тензоров или полей GGUF"));
+        return Err(invalid("Too many GGUF tensors or metadata fields"));
     }
     let mut architecture = None;
     let mut name = None;
@@ -131,21 +131,21 @@ fn inspect_header(path: &Path) -> io::Result<GgufMetadata> {
         }
     }
     if !alignment.is_power_of_two() {
-        return Err(invalid("Неверное выравнивание GGUF"));
+        return Err(invalid("Invalid GGUF alignment"));
     }
     for _ in 0..tensor_count {
         let len = reader.u64()?;
         if len > 16 << 20 {
-            return Err(invalid("Слишком длинное имя тензора GGUF"));
+            return Err(invalid("GGUF tensor name is too long"));
         }
         reader.skip(len)?;
         let dimensions = reader.u32()?;
         if !(1..=4).contains(&dimensions) {
-            return Err(invalid("Неверное число измерений тензора GGUF"));
+            return Err(invalid("Invalid GGUF tensor dimensions"));
         }
         reader.skip(u64::from(dimensions) * 8 + 4)?;
         if reader.u64()? % u64::from(alignment) != 0 {
-            return Err(invalid("Неверное смещение тензора GGUF"));
+            return Err(invalid("Invalid GGUF tensor offset"));
         }
     }
     if tensor_count != 0 {
@@ -155,7 +155,7 @@ fn inspect_header(path: &Path) -> io::Result<GgufMetadata> {
 
     let architecture = architecture
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| invalid("Отсутствует general.architecture"))?;
+        .ok_or_else(|| invalid("Missing general.architecture"))?;
     let number = |key: &str| numbers.get(key).copied().map(narrow).transpose();
     let field = |suffix| number(&format!("{architecture}{suffix}"));
     let head_count = field(".attention.head_count")?.unwrap_or(0);
@@ -191,7 +191,7 @@ fn inspect_header(path: &Path) -> io::Result<GgufMetadata> {
 }
 
 fn narrow(value: u64) -> io::Result<u32> {
-    u32::try_from(value).map_err(|_| invalid("Число GGUF не помещается в u32"))
+    u32::try_from(value).map_err(|_| invalid("GGUF integer exceeds u32"))
 }
 
 fn numeric_key(key: &str) -> bool {

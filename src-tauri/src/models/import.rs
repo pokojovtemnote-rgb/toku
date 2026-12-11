@@ -77,7 +77,7 @@ pub fn import_paths(paths: &[PathBuf], mmproj: Option<&Path>) -> AppResult<Vec<L
         }
         let size_bytes = paths.iter().try_fold(0u64, |sum, path| {
             sum.checked_add(fs::metadata(path).map_err(file_error)?.len())
-                .ok_or_else(|| file_error("Суммарный размер шардов слишком велик"))
+                .ok_or_else(|| file_error("Total shard size is too large"))
         })?;
         let mmproj_path = match &explicit {
             Some(path) => Some(path.clone()),
@@ -168,7 +168,7 @@ fn collect(path: &Path, depth: u8, found: &mut BTreeSet<PathBuf>) -> AppResult<(
             }
         }
     } else {
-        return Err(file_error(format!("Файл не найден: {}", path.display())));
+        return Err(file_error(format!("File not found: {}", path.display())));
     }
     Ok(())
 }
@@ -176,10 +176,7 @@ fn collect(path: &Path, depth: u8, found: &mut BTreeSet<PathBuf>) -> AppResult<(
 fn canonical_file(path: &Path) -> AppResult<PathBuf> {
     let path = path.canonicalize().map_err(file_error)?;
     if !path.is_file() || path.to_str().is_none() {
-        return Err(file_error(format!(
-            "Недопустимый путь к файлу: {}",
-            path.display()
-        )));
+        return Err(file_error(format!("Invalid file path: {}", path.display())));
     }
     Ok(path)
 }
@@ -187,9 +184,7 @@ fn canonical_file(path: &Path) -> AppResult<PathBuf> {
 fn incomplete(base: &str) -> AppError {
     AppError {
         code: "gguf_incomplete",
-        message: format!(
-            "Неполный набор шардов GGUF для «{base}». Поместите все шарды в одну папку."
-        ),
+        message: format!("Incomplete GGUF shards for {base}. Place all shards in one folder."),
         retryable: true,
     }
 }

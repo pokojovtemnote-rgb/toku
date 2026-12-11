@@ -78,7 +78,7 @@ impl Downloads {
     fn lock(&self) -> AppResult<MutexGuard<'_, HashMap<String, Job>>> {
         self.jobs
             .lock()
-            .map_err(|_| failed("Реестр загрузок недоступен"))
+            .map_err(|_| failed("Download registry is unavailable"))
     }
 
     fn start(&self, id: &str, repo: &str, files: &[String]) -> AppResult<ActiveJob<'_>> {
@@ -88,7 +88,7 @@ impl Downloads {
                 .values()
                 .any(|job| same_repo_tree(&job.repo, repo) && job.control.is_some())
         {
-            return Err(failed("Загрузка из этого репозитория уже выполняется"));
+            return Err(failed("A download from this repository is already running"));
         }
         // A new selection can reuse partial files. Cancelling an older ID must
         // no longer touch those files, but can still remove its other partials.
@@ -148,9 +148,7 @@ impl Downloads {
             .values()
             .any(|other| other.control.is_some() && same_repo_tree(&job.repo, &other.repo))
         {
-            return Err(failed(
-                "Дождитесь окончания активной загрузки из этого репозитория",
-            ));
+            return Err(failed("Wait for the active download from this repository"));
         }
         cleanup(root, job)?;
         jobs.remove(id);
@@ -167,9 +165,7 @@ impl Downloads {
             .values()
             .any(|job| same_repo_tree(&job.repo, repo) && job.control.is_some())
         {
-            return Err(failed(
-                "Сначала дождитесь окончания загрузки из этого репозитория",
-            ));
+            return Err(failed("Wait for the download from this repository"));
         }
         action()
     }
@@ -200,7 +196,7 @@ impl ActiveJob<'_> {
             let mut jobs = self.downloads.lock()?;
             let job = jobs
                 .get_mut(&self.id)
-                .ok_or_else(|| failed("Загрузка не найдена"))?;
+                .ok_or_else(|| failed("Download not found"))?;
             let control = *self.receiver.borrow();
             let outcome = match control {
                 Control::Cancel => {
@@ -303,7 +299,7 @@ impl DownloadReq {
     fn validated_names(&self) -> AppResult<Vec<String>> {
         hf::repo_parts(&self.repo)?;
         if self.files.is_empty() {
-            return Err(failed("Не выбраны файлы модели"));
+            return Err(failed("No model files selected"));
         }
         let names = self
             .files
@@ -316,7 +312,7 @@ impl DownloadReq {
             paths::relative_parts(name)?;
             if !crate::models::is_gguf(name) || !seen.insert(name.to_lowercase()) {
                 return Err(failed(format!(
-                    "Недопустимый или повторный файл загрузки: {name}"
+                    "Invalid or duplicate download file: {name}"
                 )));
             }
         }
@@ -336,12 +332,12 @@ fn validate_selection(files: &[String]) -> AppResult<()> {
         if !complete {
             return Err(AppError {
                 code: "gguf_incomplete",
-                message: format!("Выберите все шарды GGUF для «{base}»"),
+                message: format!("Select all GGUF shards for {base}"),
                 retryable: false,
             });
         }
     } else if files.len() != 1 {
-        return Err(failed("Выберите один вариант модели или все его шарды"));
+        return Err(failed("Select one model or all of its shards"));
     }
     Ok(())
 }
@@ -367,7 +363,7 @@ async fn fetch_model<'a>(
             available
                 .iter()
                 .find(|file| file.filename == *name && file.kind == kind)
-                .ok_or_else(|| failed(format!("Файл не найден в репозитории: {name}")))
+                .ok_or_else(|| failed(format!("File not found in repository: {name}")))
         })
         .collect::<AppResult<Vec<&ModelFile>>>()?;
     let size = |file: &ModelFile| (file.size_bytes > 0).then_some(file.size_bytes);
@@ -419,7 +415,7 @@ async fn fetch_model<'a>(
     .map_err(failed)??
     .into_iter()
     .next()
-    .ok_or_else(|| failed("Скачанные файлы не образуют модель GGUF"))?;
+    .ok_or_else(|| failed("Downloaded files do not form a GGUF model"))?;
     model.source = "huggingface".into();
     model.source_repo = Some(req.repo.clone());
     if req.mmproj.is_none() {
@@ -487,9 +483,9 @@ pub(crate) fn failed(error: impl ToString) -> AppError {
 
 fn interrupted(control: Control) -> AppError {
     let (code, message) = if control == Control::Pause {
-        ("download_paused", "Загрузка приостановлена")
+        ("download_paused", "Download paused")
     } else {
-        ("download_cancelled", "Загрузка отменена")
+        ("download_cancelled", "Download cancelled")
     };
     AppError {
         code,

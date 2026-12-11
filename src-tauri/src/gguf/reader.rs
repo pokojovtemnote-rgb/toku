@@ -20,7 +20,7 @@ impl<R: Read> Reader<R> {
 
     fn reserve(&mut self, len: u64) -> io::Result<()> {
         if len > HEADER_LIMIT - self.offset {
-            return Err(invalid("Превышен лимит заголовка GGUF"));
+            return Err(invalid("GGUF header exceeds the limit"));
         }
         self.offset += len;
         Ok(())
@@ -47,19 +47,19 @@ impl<R: Read> Reader<R> {
             2 => Ok(u16::from_le_bytes(self.bytes()?).into()),
             4 => self.u32().map(u64::from),
             10 => self.u64(),
-            _ => Err(invalid("Ожидалось беззнаковое целое GGUF")),
+            _ => Err(invalid("Expected an unsigned GGUF integer")),
         }
     }
 
     pub fn string(&mut self, limit: u64) -> io::Result<String> {
         let len = self.u64()?;
         if len > limit {
-            return Err(invalid("Превышен лимит строки GGUF"));
+            return Err(invalid("GGUF string exceeds the limit"));
         }
         self.reserve(len)?;
         let mut bytes = vec![0; len as usize];
         self.stream.read_exact(&mut bytes)?;
-        String::from_utf8(bytes).map_err(|_| invalid("Строка GGUF не в UTF-8"))
+        String::from_utf8(bytes).map_err(|_| invalid("GGUF string is not UTF-8"))
     }
 
     pub fn skip(&mut self, mut len: u64) -> io::Result<()> {
@@ -81,7 +81,7 @@ impl<R: Read> Reader<R> {
             8 => {
                 let len = self.u64()?;
                 if len > STRING_LIMIT {
-                    return Err(invalid("Превышен лимит строки GGUF"));
+                    return Err(invalid("GGUF string exceeds the limit"));
                 }
                 self.skip(len)
             }
@@ -89,7 +89,7 @@ impl<R: Read> Reader<R> {
                 let element = self.u32()?;
                 let count = self.u64()?;
                 if count > ARRAY_LIMIT || element > 12 || (element == 9 && depth == 3) {
-                    return Err(invalid("Недопустимый массив GGUF"));
+                    return Err(invalid("Invalid GGUF array"));
                 }
                 if let Some(size) = scalar_size(element) {
                     return self.skip(count * size);
@@ -99,7 +99,7 @@ impl<R: Read> Reader<R> {
                 }
                 Ok(())
             }
-            _ => Err(invalid("Недопустимый тип или вложенность GGUF")),
+            _ => Err(invalid("Invalid GGUF type or nesting")),
         }
     }
 }

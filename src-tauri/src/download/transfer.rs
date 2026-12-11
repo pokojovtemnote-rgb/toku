@@ -94,7 +94,7 @@ impl<'a> Transfer<'a> {
             paths::remove(&part)?;
             paths::remove(&sidecar)?;
             return Err(failed(format!(
-                "SHA256 не совпадает для {}",
+                "SHA256 mismatch for {}",
                 self.path.display()
             )));
         }
@@ -174,7 +174,7 @@ impl<'a> Transfer<'a> {
                         | StatusCode::RANGE_NOT_SATISFIABLE
                 ) {
                     return Err(failed(format!(
-                        "Hugging Face вернул HTTP {}",
+                        "Hugging Face returned HTTP {}",
                         response.status()
                     )));
                 }
@@ -185,14 +185,14 @@ impl<'a> Transfer<'a> {
         let response = wait_for_io(control, self.client.get(self.url.clone(), None)).await?;
         if response.status() != StatusCode::OK {
             return Err(failed(format!(
-                "Hugging Face вернул HTTP {}",
+                "Hugging Face returned HTTP {}",
                 response.status()
             )));
         }
         let content_length = response.content_length();
         if let (Some(expected), Some(actual)) = (self.size, content_length) {
             if expected != actual {
-                return Err(failed("Размер файла не совпадает с каталогом Hugging Face"));
+                return Err(failed("File size differs from the Hugging Face catalog"));
             }
         }
         let state = PartState {
@@ -251,7 +251,7 @@ fn read_state(path: &Path) -> Option<PartState> {
 fn save_state(path: &Path, state: &PartState) -> AppResult<()> {
     let directory = path
         .parent()
-        .ok_or_else(|| failed("Не найден каталог загрузки"))?;
+        .ok_or_else(|| failed("Download directory not found"))?;
     let mut temporary = tempfile::NamedTempFile::new_in(directory).map_err(failed)?;
     serde_json::to_writer(&mut temporary, state).map_err(failed)?;
     temporary.flush().map_err(failed)?;
@@ -285,9 +285,9 @@ async fn write_body(
         {
             let next = received
                 .checked_add(chunk.len() as u64)
-                .ok_or_else(|| failed("Слишком большой файл"))?;
+                .ok_or_else(|| failed("File is too large"))?;
             if total.is_some_and(|total| next > total) {
-                return Err(failed("Ответ длиннее ожидаемого файла"));
+                return Err(failed("Response exceeds the expected file size"));
             }
             file.write_all(&chunk).await.map_err(failed)?;
             received = next;
@@ -301,7 +301,7 @@ async fn write_body(
             }
         }
         if total.is_some_and(|len| len != received) {
-            return Err(failed("Загрузка прервалась до получения всех байтов"));
+            return Err(failed("Download ended before all bytes arrived"));
         }
         Ok(received)
     }

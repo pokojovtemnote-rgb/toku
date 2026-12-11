@@ -34,7 +34,7 @@ pub(crate) fn relative_parts(value: &str) -> AppResult<Vec<&str>> {
             )
             || numbered_device
         {
-            return Err(failed(format!("Недопустимый путь загрузки: {value}")));
+            return Err(failed(format!("Invalid download path: {value}")));
         }
     }
     Ok(parts)
@@ -47,14 +47,14 @@ pub(super) fn destination(root: &Path, repo: &str, name: &str, create: bool) -> 
         .collect::<PathBuf>();
     let base = root
         .parent()
-        .ok_or_else(|| failed("Не найден каталог приложения"))?
+        .ok_or_else(|| failed("Application directory not found"))?
         .canonicalize()
         .map_err(failed)?;
     let mut directory = base.join("models");
     ensure_directory(&directory, create)?;
     let parts = relative
         .parent()
-        .ok_or_else(|| failed("Не найден каталог модели"))?;
+        .ok_or_else(|| failed("Model directory not found"))?;
     for part in parts {
         directory.push(part);
         ensure_directory(&directory, create)?;
@@ -62,7 +62,7 @@ pub(super) fn destination(root: &Path, repo: &str, name: &str, create: bool) -> 
     let path = directory.join(
         relative
             .file_name()
-            .ok_or_else(|| failed("Не найдено имя файла"))?,
+            .ok_or_else(|| failed("Filename not found"))?,
     );
     for candidate in [
         &path,
@@ -86,7 +86,7 @@ fn ensure_directory(path: &Path, create: bool) -> AppResult<()> {
         Ok(meta) if meta.is_dir() && path.canonicalize().map_err(failed)? == path => Ok(()),
         Err(error) if !create && error.kind() == ErrorKind::NotFound => Ok(()),
         _ => Err(failed(
-            "Каталог загрузки пересекает символьную ссылку или не является папкой",
+            "Download directory crosses a link or is not a directory",
         )),
     }
 }
@@ -94,9 +94,7 @@ fn ensure_directory(path: &Path, create: bool) -> AppResult<()> {
 pub(super) fn file_length(path: &Path) -> AppResult<Option<u64>> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_file() => Ok(Some(meta.len())),
-        Ok(_) => Err(failed(
-            "Путь загрузки пересекает ссылку или не является файлом",
-        )),
+        Ok(_) => Err(failed("Download path crosses a link or is not a file")),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(failed(error)),
     }

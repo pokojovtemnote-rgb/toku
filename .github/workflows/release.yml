@@ -12,11 +12,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Windows is the only platform we ship today: the llama-server engine
-  # manifests for macOS and Linux are not published yet. Shipping mac/linux
-  # bundles without a downloadable engine would give users an app that
-  # cannot run any model, so those jobs will be added once the manifests
-  # for the corresponding engine builds exist.
+  # The v0.3.0 release publishes Windows installers.
   build-windows:
     name: Windows installers
     runs-on: windows-latest

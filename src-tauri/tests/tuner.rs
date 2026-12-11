@@ -19,7 +19,7 @@ fn hw_with_gpu(total: u64, free: u64, ram_total: u64, ram_available: u64) -> Har
         ram_available_bytes: ram_available,
         gpus: vec![GpuReport {
             id: "gpu-0".into(),
-            name: "NVIDIA GeForce RTX 4060 Laptop GPU".into(),
+            name: "Test GPU 8GB".into(),
             backends: vec!["cuda".into(), "vulkan".into()],
             memory_kind: MemoryKind::Dedicated,
             total_bytes: Some(total),
@@ -117,7 +117,7 @@ fn shared_igpu_respects_adapter_and_ram_budgets() {
     let mut hw = cpu_only(32 * GIB, 24 * GIB);
     hw.gpus.push(GpuReport {
         id: "gpu-igpu".into(),
-        name: "AMD Radeon 610M".into(),
+        name: "Test integrated GPU".into(),
         backends: vec!["vulkan".into()],
         memory_kind: MemoryKind::Shared,
         total_bytes: Some(16 * GIB),

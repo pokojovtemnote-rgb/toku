@@ -143,7 +143,7 @@ fn load_model(connection: &Connection, id: &str) -> AppResult<LocalModel> {
             decode_model,
         )
         .optional()?
-        .ok_or_else(|| not_found(format!("Модель {id} не найдена")))
+        .ok_or_else(|| not_found(format!("Model {id} not found")))
 }
 
 pub(crate) fn not_found(message: String) -> AppError {
@@ -244,7 +244,7 @@ fn encode(value: &impl Serialize) -> AppResult<String> {
 
 fn path_text(path: &Path) -> AppResult<&str> {
     path.to_str()
-        .ok_or_else(|| AppError::internal("Путь к модели не в Unicode"))
+        .ok_or_else(|| AppError::internal("Model path is not Unicode"))
 }
 
 #[cfg(test)]

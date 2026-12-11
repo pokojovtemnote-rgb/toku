@@ -67,12 +67,7 @@ fn windows_avx2_detects_flags_and_ram() {
             total_bytes: 32 * GIB,
             available_bytes: 20 * GIB,
         },
-        gpus: vec![gpu(
-            "NVIDIA GeForce RTX 4060 Laptop GPU",
-            0x10de,
-            Some(8 * GIB),
-            None,
-        )],
+        gpus: vec![gpu("Test GPU 8GB", 0x10de, Some(8 * GIB), None)],
     };
 
     let report = detect_hardware(&fake);
@@ -190,13 +185,13 @@ fn integrated_gpu_is_listed_after_discrete() {
             available_bytes: 24 * GIB,
         },
         gpus: vec![
-            gpu("AMD Radeon 610M", 0x1002, Some(256 << 20), Some(16 * GIB)),
             gpu(
-                "NVIDIA GeForce RTX 4060 Laptop GPU",
-                0x10de,
-                Some(8 * GIB),
-                None,
+                "Test integrated GPU",
+                0x1002,
+                Some(256 << 20),
+                Some(16 * GIB),
             ),
+            gpu("Test GPU 8GB", 0x10de, Some(8 * GIB), None),
             gpu("Intel Arc Graphics", 0x8086, None, Some(16 * GIB)),
         ],
     };
@@ -204,21 +199,21 @@ fn integrated_gpu_is_listed_after_discrete() {
     let report = detect_hardware(&fake);
 
     assert_eq!(report.gpus.len(), 3);
-    assert_eq!(report.gpus[0].name, "NVIDIA GeForce RTX 4060 Laptop GPU");
+    assert_eq!(report.gpus[0].name, "Test GPU 8GB");
     assert!(report.gpus[0].discrete);
     assert!(!report.gpus[1].discrete);
     assert!(!report.gpus[2].discrete);
     assert!(!report.gpus[1].backends.iter().any(|b| b == "cuda"));
 
     let selected = select_gpu(&report, None).expect("discrete GPU selected");
-    assert_eq!(selected.name, "NVIDIA GeForce RTX 4060 Laptop GPU");
+    assert_eq!(selected.name, "Test GPU 8GB");
 }
 
 #[test]
 fn two_discrete_gpus_order_by_free_memory() {
-    let mut small = gpu("NVIDIA RTX 4060", 0x10de, Some(8 * GIB), None);
+    let mut small = gpu("Test GPU 8GB", 0x10de, Some(8 * GIB), None);
     small.free_bytes = Some(6 * GIB);
-    let mut large = gpu("NVIDIA RTX 4090", 0x10de, Some(24 * GIB), None);
+    let mut large = gpu("Test GPU 24GB", 0x10de, Some(24 * GIB), None);
     large.free_bytes = Some(20 * GIB);
 
     let fake = Fake {
@@ -234,10 +229,10 @@ fn two_discrete_gpus_order_by_free_memory() {
 
     let report = detect_hardware(&fake);
 
-    assert_eq!(report.gpus[0].name, "NVIDIA RTX 4090");
+    assert_eq!(report.gpus[0].name, "Test GPU 24GB");
     assert_eq!(report.gpus[0].probe_state, ProbeState::Verified);
     assert_eq!(
         select_gpu(&report, Some("vulkan")).map(|gpu| gpu.name.as_str()),
-        Some("NVIDIA RTX 4090")
+        Some("Test GPU 24GB")
     );
 }

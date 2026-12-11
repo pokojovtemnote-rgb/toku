@@ -835,7 +835,7 @@ impl HfClient {
                 .map_err(http_error)
         })
         .await
-        .map_err(|_| failed("Hugging Face не ответил за 20 секунд"))?
+        .map_err(|_| failed("Hugging Face did not respond within 20 seconds"))?
     }
 
     pub async fn get(&self, mut url: Url, range: Option<(u64, &str)>) -> AppResult<Response> {
@@ -858,26 +858,40 @@ impl HfClient {
             }
             let response = request.send().await.map_err(http_error)?;
             match response.status() {
-                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(AppError {
-                    code: "hf_auth_required",
-                    message: "Репозиторий Hugging Face может требовать доступа (gated). Запросите доступ и укажите действующий токен HF в настройках.".into(),
-                    retryable: false,
-                }),
-                StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND | StatusCode::SEE_OTHER
-                | StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT => {
-                    let location = response.headers().get(header::LOCATION)
+                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                    return Err(AppError {
+                        code: "hf_auth_required",
+                        message:
+                            "This Hugging Face repository may require access and a valid token."
+                                .into(),
+                        retryable: false,
+                    })
+                }
+                StatusCode::MOVED_PERMANENTLY
+                | StatusCode::FOUND
+                | StatusCode::SEE_OTHER
+                | StatusCode::TEMPORARY_REDIRECT
+                | StatusCode::PERMANENT_REDIRECT => {
+                    let location = response
+                        .headers()
+                        .get(header::LOCATION)
                         .and_then(|value| value.to_str().ok())
-                        .ok_or_else(|| failed("Hugging Face вернул перенаправление без Location"))?;
+                        .ok_or_else(|| {
+                            failed("Hugging Face returned a redirect without Location")
+                        })?;
                     let next = url.join(location).map_err(failed)?;
-                    if next.scheme() != "https" || !next.username().is_empty() || next.password().is_some() {
-                        return Err(failed("Недопустимый адрес перенаправления Hugging Face"));
+                    if next.scheme() != "https"
+                        || !next.username().is_empty()
+                        || next.password().is_some()
+                    {
+                        return Err(failed("Invalid Hugging Face redirect URL"));
                     }
                     url = next;
                 }
                 _ => return Ok(response),
             }
         }
-        Err(failed("Слишком много перенаправлений Hugging Face"))
+        Err(failed("Too many Hugging Face redirects"))
     }
 }
 
@@ -940,7 +954,7 @@ pub(crate) fn repo_parts(repo: &str) -> AppResult<Vec<&str>> {
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
         })
     {
-        return Err(failed("Недопустимое имя репозитория Hugging Face"));
+        return Err(failed("Invalid Hugging Face repository name"));
     }
     Ok(parts)
 }
@@ -957,7 +971,7 @@ pub(crate) fn resolve_url(repo: &str, name: &str) -> AppResult<Url> {
 fn hf_url<'a>(parts: impl IntoIterator<Item = &'a str>) -> AppResult<Url> {
     let mut url = Url::parse("https://huggingface.co").map_err(failed)?;
     url.path_segments_mut()
-        .map_err(|_| failed("Неверный базовый адрес Hugging Face"))?
+        .map_err(|_| failed("Invalid Hugging Face base URL"))?
         .extend(parts);
     Ok(url)
 }
